@@ -464,9 +464,9 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "markdown-contract"
-version = "0.4.3"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efc95551d71023279377b957601b46a5cfc85df9834af09eb7e509324cacc853"
+checksum = "8ffde0bf9cabf7b1b6bfb3b02e34b2cc42a4632a7c613ba322a984b4ac0384e8"
 dependencies = [
  "comrak",
  "globset",
@@ -480,9 +480,9 @@ dependencies = [
 
 [[package]]
 name = "markdown-link"
-version = "0.9.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5ebbc054cd48547b2243cf1fe6aa6fb184f4fc317200ab70ed3e86b9a7ded23"
+checksum = "98b2cbca4913c3473b72409714de13f04746d0f303e48c5de623154b8f746970"
 dependencies = [
  "slug-collate",
  "yaml-splice",
@@ -1024,18 +1024,19 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vfs-seam"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "962c534c3d406e4288918237b1791eef8f23aa5d4783131eb199d699b67c731b"
+checksum = "d3e6ec379f81997eb31e6da7a1c093e59c3c8ba36c83fe02da7e464f2fd3fb28"
 dependencies = [
+ "sha2",
  "thiserror",
 ]
 
 [[package]]
 name = "vfs-walk"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9661061db069f0cb29d03736987d5b731a4ba637dfb05b024e95727f180eccec"
+checksum = "b59d084a3a4fb95ab53fbb27d47d06e493d5eb4f5041f3bec0eccccbc4a76e76"
 dependencies = [
  "thiserror",
  "vfs-seam",
@@ -1174,9 +1175,9 @@ dependencies = [
 
 [[package]]
 name = "yaml-splice"
-version = "0.3.4"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe78e5fde34045e879c1a35e0b110c1bfe439d5d577a122844e1d6f28879da93"
+checksum = "155c84b7bfcee39d2858439b3998a091d296a652902ab202b573cf1cf8d4c1e6"
 dependencies = [
  "saphyr-parser",
  "serde_json",

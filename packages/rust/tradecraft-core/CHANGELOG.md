@@ -18,6 +18,28 @@ API:
 - `compile_note`, `CompileSource`, `CompiledNote`, `compile::Recorded` and `compile::CallSite` are no longer public. A compile now writes each call, link, inlined file and plugin-root path as a mark that only the crate decodes. Compile a component with `model::resolve_body`, which returns the decoded segments.
 - `PluginPolicy::{skills_dir, user_skills_dir, hooks_manifest_entry}`, `PluginFormat::{user_skills_dir, hooks_manifest_entry}` and `HarnessProfile::declaration` are removed. `PluginFormat::skills_dir` is a `String`, `HarnessProfile::runtime` is a `RuntimeId` and `Marketplace::folder` is a `String`.
 - `keys::field_reference` is no longer public.
+- `vfs::Vfs` is vfs-seam 0.3's trait: an implementation adds `write_if` and
+  `write_if_guarantee`. `vfs` re-exports `Expect`, `WriteOutcome`,
+  `WriteIfGuarantee` and `write_if_by_check` for that.
+
+### Changed
+
+- `bump` reads a note's frontmatter with yaml-splice 0.5: a repeated key, or
+  a collection used as a key, is refused as `frontmatter-read`.
+- Indented code, `<pre>`, `<script>`, `<style>` and `<textarea>` blocks,
+  inline and display math, and autolinks are code: a wiki link, embed, call,
+  Markdown link or hand-written call in them ships as written, as in a fence.
+  Math is the exception for a hand-written call, because `$` is also Codex's
+  call sigil: a `$…$` span hides no call.
+- A `[[` beside a Markdown link is left to markdown-link, which already
+  reads `[[WIP] Fix](url)` and `[[Note](Note.md)]` as links. A `[[` before
+  text that is not a link, such as `[[WIP] x](has space)`, is now a leftover.
+
+### Dependencies
+
+- yaml-splice 0.5 (was 0.3), markdown-link 0.12 (was 0.9), markdown-contract 0.5
+  (was 0.4; only its `select` module is used, which did not change),
+  vfs-seam 0.3 (was 0.2) and vfs-walk 0.3 (was 0.2).
 
 ## [0.50.2](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.1...tradecraft-core/v0.50.2) - 2026-11-28
 
