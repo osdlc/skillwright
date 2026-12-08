@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
+
 ### Breaking
 
 API:
