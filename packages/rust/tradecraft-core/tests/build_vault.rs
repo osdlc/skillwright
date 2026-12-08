@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use tradecraft_core::vfs::{DirEntry, Metadata, VfsError};
+use tradecraft_core::vfs::{DirEntry, Expect, Metadata, VfsError, WriteIfGuarantee, WriteOutcome};
 use tradecraft_core::{
     CoreError, ExportMode, MemVfs, VaultRequest, Vfs, build_vault, load_vault, model::LoadRequest,
 };
@@ -355,11 +355,11 @@ impl Vfs for FailingRename<'_> {
         &self,
         path: &Path,
         bytes: &[u8],
-        expect: tradecraft_core::vfs::Expect<'_>,
-    ) -> Result<tradecraft_core::vfs::WriteOutcome, tradecraft_core::vfs::VfsError> {
+        expect: Expect<'_>,
+    ) -> Result<WriteOutcome, VfsError> {
         self.inner.write_if(path, bytes, expect)
     }
-    fn write_if_guarantee(&self) -> tradecraft_core::vfs::WriteIfGuarantee {
+    fn write_if_guarantee(&self) -> WriteIfGuarantee {
         self.inner.write_if_guarantee()
     }
 }
