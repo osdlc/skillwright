@@ -59,8 +59,8 @@ markdown-contract = { version = "0.5.0", default-features = false }
 markdown-link = "0.12.0"
 path-guard = "0.3.3"
 typed-git = "0.4.0"
-vfs-seam = { version = "0.2.1", default-features = false }
-vfs-walk = "0.2.0"
+vfs-seam = { version = "0.3.0", default-features = false }
+vfs-walk = "0.3.0"
 yaml-splice = "0.5.0"
 
 # The member crate others depend on, also named by version so a published

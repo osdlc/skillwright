@@ -1024,18 +1024,19 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vfs-seam"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "962c534c3d406e4288918237b1791eef8f23aa5d4783131eb199d699b67c731b"
+checksum = "d3e6ec379f81997eb31e6da7a1c093e59c3c8ba36c83fe02da7e464f2fd3fb28"
 dependencies = [
+ "sha2",
  "thiserror",
 ]
 
 [[package]]
 name = "vfs-walk"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9661061db069f0cb29d03736987d5b731a4ba637dfb05b024e95727f180eccec"
+checksum = "b59d084a3a4fb95ab53fbb27d47d06e493d5eb4f5041f3bec0eccccbc4a76e76"
 dependencies = [
  "thiserror",
  "vfs-seam",
