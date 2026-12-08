@@ -21,12 +21,16 @@ API:
 
 ### Changed
 
-- A note's frontmatter is read with yaml-splice 0.5: a repeated key, or a
-  collection used as a key, is refused as `frontmatter-read`. A `version`
-  holding an integer too large for an `i64` is refused like any other number.
-- Code is found by markdown-link 0.12's `code_ranges`: an indented block, a
-  `<pre>`, `<script>`, `<style>` or `<textarea>` block and display math now
-  hide a Markdown link or a hand-written call as a fence does.
+- `bump` reads a note's frontmatter with yaml-splice 0.5: a repeated key, or
+  a collection used as a key, is refused as `frontmatter-read`.
+- Indented code, `<pre>`, `<script>`, `<style>` and `<textarea>` blocks,
+  inline and display math, and autolinks are code: a wiki link, embed, call,
+  Markdown link or hand-written call in them ships as written, as in a fence.
+  Math is the exception for a hand-written call, because `$` is also Codex's
+  call sigil: a `$…$` span hides no call.
+- A `[[` beside a Markdown link is left to markdown-link, which already
+  reads `[[WIP] Fix](url)` and `[[Note](Note.md)]` as links. A `[[` before
+  text that is not a link, such as `[[WIP] x](has space)`, is now a leftover.
 
 ### Dependencies
 

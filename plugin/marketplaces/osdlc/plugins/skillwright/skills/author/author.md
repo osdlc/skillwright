@@ -88,8 +88,9 @@ The syntax decides what a token is. Each form, as you write it in a note:
   matches in one step are an error; write a path, such as `[[../setup/references/notes.md]]`.
 - A link or embed to a missing file, into a never-ship folder, or outside the plugin is an error.
   An external link (`https://…`) ships as written and is not checked.
-- Code is literal. Nothing in a code span or fenced block is a call, link or embed, so write calls
-  in prose. A call in code ships exactly as written.
+- Code is literal. Nothing in code (a code span, a fenced or indented block, a `<pre>` block, math
+  or an autolink) is a call, link or embed, so write calls in prose. A call in code ships exactly
+  as written.
 - After the build no `[[` may remain in prose. Write `\[[` for literal brackets.
 
 ## Plugin-root paths

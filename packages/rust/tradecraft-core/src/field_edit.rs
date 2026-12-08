@@ -130,12 +130,25 @@ fn frontmatter_mapping(source: &str) -> Result<Option<yaml_splice::Mapping>, Cor
 mod tests {
     use super::*;
 
-    /// A repeated key is a parse error in yaml-splice 0.5, so the note's
+    /// A repeated key is a parse error in yaml-splice, so the note's
     /// `version` is never read from one of two copies.
     #[test]
     fn a_repeated_key_is_refused() {
         let err = read_version("---\nversion: 1.0.0\nversion: 2.0.0\n---\n").unwrap_err();
         assert!(err.to_string().contains("frontmatter-read"), "{err}");
+    }
+
+    #[test]
+    fn a_collection_key_is_refused() {
+        let err = read_version("---\n[a]: 1\n---\n").unwrap_err();
+        assert!(err.to_string().contains("frontmatter-read"), "{err}");
+    }
+
+    /// An integer too wide for `i64` is still a number, not a version.
+    #[test]
+    fn a_wide_integer_version_is_malformed() {
+        let err = read_version("---\nversion: 99999999999999999999\n---\n").unwrap_err();
+        assert!(err.to_string().contains("malformed"), "{err}");
     }
 
     #[test]
