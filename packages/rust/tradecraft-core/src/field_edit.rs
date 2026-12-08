@@ -10,7 +10,8 @@ use crate::error::CoreError;
 ///
 /// # Errors
 ///
-/// * `refused: frontmatter-read` when the frontmatter is not a YAML mapping.
+/// * `refused: frontmatter-read` when the frontmatter is not a YAML mapping,
+///   or repeats a key or uses a collection as one.
 /// * `refused: malformed` when the `version` is not a string, as the build
 ///   refuses it.
 pub fn read_version(source: &str) -> Result<Option<String>, CoreError> {
@@ -25,7 +26,7 @@ pub fn read_version(source: &str) -> Result<Option<String>, CoreError> {
         Some(Value::Str(version)) => return Ok(Some(version.clone())),
         Some(Value::Null) => serde_json::Value::Null,
         Some(Value::Bool(b)) => serde_json::Value::Bool(*b),
-        Some(Value::Int(_) | Value::Float(_)) => serde_json::Value::from(0),
+        Some(Value::Int(_) | Value::BigInt(_) | Value::Float(_)) => serde_json::Value::from(0),
         Some(Value::Seq(_)) => serde_json::Value::Array(Vec::new()),
         Some(Value::Map(_)) => serde_json::Value::Object(serde_json::Map::new()),
     };
@@ -128,6 +129,14 @@ fn frontmatter_mapping(source: &str) -> Result<Option<yaml_splice::Mapping>, Cor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A repeated key is a parse error in yaml-splice 0.5, so the note's
+    /// `version` is never read from one of two copies.
+    #[test]
+    fn a_repeated_key_is_refused() {
+        let err = read_version("---\nversion: 1.0.0\nversion: 2.0.0\n---\n").unwrap_err();
+        assert!(err.to_string().contains("frontmatter-read"), "{err}");
+    }
 
     #[test]
     fn a_note_without_frontmatter_gets_a_version_block() {

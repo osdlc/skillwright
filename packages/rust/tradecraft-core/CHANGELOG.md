@@ -19,6 +19,17 @@ API:
 - `PluginPolicy::{skills_dir, user_skills_dir, hooks_manifest_entry}`, `PluginFormat::{user_skills_dir, hooks_manifest_entry}` and `HarnessProfile::declaration` are removed. `PluginFormat::skills_dir` is a `String`, `HarnessProfile::runtime` is a `RuntimeId` and `Marketplace::folder` is a `String`.
 - `keys::field_reference` is no longer public.
 
+### Changed
+
+- A note's frontmatter is read with yaml-splice 0.5: a repeated key, or a
+  collection used as a key, is refused as `frontmatter-read`. A `version`
+  holding an integer too large for an `i64` is refused like any other number.
+
+### Dependencies
+
+- yaml-splice 0.5 (was 0.3), markdown-link 0.12 (was 0.9), markdown-contract 0.5
+  (was 0.4; only its `select` module is used, which did not change).
+
 ## [0.50.2](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.1...tradecraft-core/v0.50.2) - 2026-11-28
 
 ## [0.50.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.0...tradecraft-core/v0.50.1) - 2026-11-12
