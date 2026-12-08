@@ -24,6 +24,9 @@ API:
 - A note's frontmatter is read with yaml-splice 0.5: a repeated key, or a
   collection used as a key, is refused as `frontmatter-read`. A `version`
   holding an integer too large for an `i64` is refused like any other number.
+- Code is found by markdown-link 0.12's `code_ranges`: an indented block, a
+  `<pre>`, `<script>`, `<style>` or `<textarea>` block and display math now
+  hide a Markdown link or a hand-written call as a fence does.
 
 ### Dependencies
 

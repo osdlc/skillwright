@@ -65,7 +65,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use markdown_link::code::{CodeRules, FenceLine, Fences, Spans};
+use markdown_link::code::CodeRules;
 use markdown_link::{AbandonReason, BodyLinkKind, ScanOptions, scan_body_with};
 
 use crate::discover::DiscoveryWarning;
@@ -2176,64 +2176,16 @@ fn fragment_of(heading: Option<String>, block: Option<String>) -> Option<String>
     }
 }
 
-/// The byte ranges of `markdown` that are code: the inside of each inline
-/// span and each fenced line, outside HTML comments.
-///
-/// Fences and inline spans are [`markdown_link::code`]'s lexer under
-/// [`CodeRules::SkillExport`], the rules [`SCAN`] gives the link scanner. A
-/// comment runs to `-->` or the end of input. All markers are ASCII, so the
-/// byte-wise scan can never split a UTF-8 character.
+/// The byte ranges of `markdown` that are code, by [`markdown_link::code`]'s
+/// rules under [`CodeRules::SkillExport`], the rules [`SCAN`] gives the link
+/// scanner: inline spans, fenced and indented blocks, math, and raw HTML
+/// blocks such as `<pre>`, each with its markers. HTML comments are not code;
+/// each caller skips them itself.
 fn code_regions(markdown: &str) -> Vec<(usize, usize)> {
-    let bytes = markdown.as_bytes();
-    let mut regions = Vec::new();
-    let mut offset = 0usize;
-    let mut fences = Fences::new(CodeRules::SkillExport);
-    let mut spans = Spans::new(CodeRules::SkillExport, bytes);
-
-    while offset < bytes.len() {
-        let line_start = offset == 0 || bytes[offset - 1] == b'\n';
-        if line_start {
-            let line_end = markdown[offset..]
-                .find('\n')
-                .map_or(bytes.len(), |at| offset + at);
-            let line = &bytes[offset..line_end];
-            match fences.line(line) {
-                FenceLine::Outside => spans.line(line),
-                FenceLine::Marker => {
-                    offset = advance_past(line_end, bytes.len());
-                    continue;
-                }
-                FenceLine::Inside => {
-                    regions.push((offset, line_end));
-                    offset = advance_past(line_end, bytes.len());
-                    continue;
-                }
-            }
-        }
-
-        if bytes[offset..].starts_with(b"<!--") {
-            offset = match markdown[offset + 4..].find("-->") {
-                Some(at) => offset + 4 + at + 3,
-                None => bytes.len(),
-            };
-            continue;
-        }
-
-        if bytes[offset] == b'`' {
-            let (run, close) = spans.close(offset);
-            offset = match close {
-                Some(at) => {
-                    regions.push((offset + run, at));
-                    at + run
-                }
-                None => offset + run,
-            };
-            continue;
-        }
-
-        offset += 1;
-    }
-    regions
+    markdown_link::code::code_ranges(markdown, CodeRules::SkillExport)
+        .into_iter()
+        .map(|range| (range.start, range.end))
+        .collect()
 }
 
 /// Where the escaping `\` is when the `[[` at `offset` is escaped: right
@@ -2325,11 +2277,6 @@ fn literal_skill_calls<'b>(
     found
 }
 
-/// One past a line's `\n`, saturating at the end of input.
-fn advance_past(line_end: usize, len: usize) -> usize {
-    if line_end >= len { len } else { line_end + 1 }
-}
-
 // --- Fragment selection -----------------------------------------------------
 
 /// The slice of `body` a fragment addresses: `#^id` a block, anything else a
@@ -2357,6 +2304,20 @@ fn select_fragment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Code is what `markdown-link` 0.12 calls code: an indented block, a
+    /// `<pre>` block and display math hide a link as a fence does, and only
+    /// the live one is read.
+    #[test]
+    fn every_reader_skips_indented_code_pre_blocks_and_math() {
+        let body =
+            "Live [w](d.md).\n\n    [x](a.md)\n\n<pre>\n[y](b.md)\n</pre>\n\n$$\n[z](c.md)\n$$\n";
+        let found: Vec<&str> = markdown_destinations(body)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        assert_eq!(found, ["d.md"]);
+    }
     use crate::vfs::MemVfs;
 
     #[test]
