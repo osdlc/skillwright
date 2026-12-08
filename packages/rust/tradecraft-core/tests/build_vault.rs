@@ -351,4 +351,15 @@ impl Vfs for FailingRename<'_> {
     fn remove(&self, path: &Path) -> Result<(), VfsError> {
         self.inner.remove(path)
     }
+    fn write_if(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expect: tradecraft_core::vfs::Expect<'_>,
+    ) -> Result<tradecraft_core::vfs::WriteOutcome, tradecraft_core::vfs::VfsError> {
+        self.inner.write_if(path, bytes, expect)
+    }
+    fn write_if_guarantee(&self) -> tradecraft_core::vfs::WriteIfGuarantee {
+        self.inner.write_if_guarantee()
+    }
 }

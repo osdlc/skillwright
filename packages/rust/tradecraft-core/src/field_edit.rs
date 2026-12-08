@@ -25,7 +25,7 @@ pub fn read_version(source: &str) -> Result<Option<String>, CoreError> {
         Some(Value::Str(version)) => return Ok(Some(version.clone())),
         Some(Value::Null) => serde_json::Value::Null,
         Some(Value::Bool(b)) => serde_json::Value::Bool(*b),
-        Some(Value::Int(_) | Value::Float(_)) => serde_json::Value::from(0),
+        Some(Value::Int(_) | Value::BigInt(_) | Value::Float(_)) => serde_json::Value::from(0),
         Some(Value::Seq(_)) => serde_json::Value::Array(Vec::new()),
         Some(Value::Map(_)) => serde_json::Value::Object(serde_json::Map::new()),
     };

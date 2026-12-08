@@ -1824,12 +1824,13 @@ impl<'a> WikiToken<'a> {
 }
 
 /// How this pass reads a body's links: code by `skill-export`'s rules,
-/// links in HTML comments skipped, and `[[#Heading]]` a link to the note it
-/// is written in.
+/// links in HTML comments skipped, `[[#Heading]]` a link to the note it
+/// is written in, and a Markdown link read only when its URL is a vault link.
 const SCAN: ScanOptions = ScanOptions {
     code_rules: CodeRules::SkillExport,
     skip_html_comments: true,
     self_links: true,
+    all_markdown_links: false,
 };
 
 /// Every wiki token in `markdown` that is *live* — not inside a fenced code
