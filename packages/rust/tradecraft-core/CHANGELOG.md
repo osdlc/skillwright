@@ -11,13 +11,6 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 API:
 
-- `read_vault_skill`, `vfs::{Clock, FixedClock, PlannedOp, PreviewVfs}`, the root `PlannedOp` and `PreviewVfs`, `StaleKind::as_str`, `Extensions::blocks`, `Closure::unresolved` and `IndexedSkill::shipped` are removed.
-- `harness::{TreeFile, FileSource}` are removed, and `FileTree` is no longer public. `FileTree::files` holds `vfs::PreviewWrite`.
-- `projection::{project_skill_reporting, redundant_override_keys, RedundantOverride}` and `FileTree::redundant_overrides` are removed.
-- `CallContext::{render, target, record}` and `Component::content` are removed. `Resolved::content` and `resolve_body`'s return type change.
-- `compile_note`, `CompileSource`, `CompiledNote`, `compile::Recorded` and `compile::CallSite` are no longer public. A compile now writes each call, link, inlined file and plugin-root path as a mark that only the crate decodes. Compile a component with `model::resolve_body`, which returns the decoded segments.
-- `PluginPolicy::{skills_dir, user_skills_dir, hooks_manifest_entry}`, `PluginFormat::{user_skills_dir, hooks_manifest_entry}` and `HarnessProfile::declaration` are removed. `PluginFormat::skills_dir` is a `String`, `HarnessProfile::runtime` is a `RuntimeId`. `Marketplace::folder` is removed; it equals `name`.
-- `keys::field_reference` is no longer public.
 - `CoreError::Refused` is `{ token, message }`. The token is a `refusal::Token`, and the new `refusal` module lists every one. `CoreError::token()`, `detail()` and `reason()` read a refusal without parsing its message.
 - `CoreError::RootNotFound` is removed.
 - `CoreError::malformed` is renamed `unreadable` and refuses with `unreadable-note`.
@@ -54,6 +47,42 @@ API:
 - `UnitStatus` is `Same` or `Differs` in place of `Ok`, `Drift`, `Written` and `Unchanged`. A report's `mode` gives the verb: a check reads `same` as ok and `differs` as drift, a build reads them as unchanged and written.
 - When the host cannot resolve the marketplace folder, or a folder the walk is inside, while checking a symlink, `read_layout` refuses with `unsafe-path` in place of an `Io` error.
 - `VaultPlan::commit` re-reads each `dist/<m>/` and refuses with the new `output-changed` token, writing nothing, when an owned path changed since `plan` read it. A build that rendered again after its prompt had the same protection.
+
+## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
+
+### Breaking
+
+API:
+
+- `read_vault_skill`, `vfs::{Clock, FixedClock, PlannedOp, PreviewVfs}`, the root `PlannedOp` and `PreviewVfs`, `StaleKind::as_str`, `Extensions::blocks`, `Closure::unresolved` and `IndexedSkill::shipped` are removed.
+- `harness::{TreeFile, FileSource}` are removed, and `FileTree` is no longer public. `FileTree::files` holds `vfs::PreviewWrite`.
+- `projection::{project_skill_reporting, redundant_override_keys, RedundantOverride}` and `FileTree::redundant_overrides` are removed. `project_skill` and `project_command` take `&[RuntimeId]` and `project_plugin_hooks` takes a `RuntimeId`, not runtime names.
+- `CallContext::{render, target, record}` and `Component::content` are removed. `Resolved::content` and `resolve_body`'s return type change.
+- `compile_note`, `CompileSource`, `CompiledNote`, `compile::Recorded` and `compile::CallSite` are no longer public. A compile now writes each call, link, inlined file and plugin-root path as a mark that only the crate decodes. Compile a component with `model::resolve_body`, which returns the decoded segments.
+- `PluginPolicy::{skills_dir, user_skills_dir, hooks_manifest_entry}`, `PluginFormat::{user_skills_dir, hooks_manifest_entry}` and `HarnessProfile::declaration` are removed. `PluginFormat::skills_dir` is a `String`, `HarnessProfile::runtime` is a `RuntimeId` and `Marketplace::folder` is a `String`.
+- `keys::field_reference` is no longer public.
+- `vfs::Vfs` is vfs-seam 0.3's trait: an implementation adds `write_if` and
+  `write_if_guarantee`. `vfs` re-exports `Expect`, `WriteOutcome`,
+  `WriteIfGuarantee` and `write_if_by_check` for that.
+
+### Changed
+
+- `bump` reads a note's frontmatter with yaml-splice 0.5: a repeated key, or
+  a collection used as a key, is refused as `frontmatter-read`.
+- Indented code, `<pre>`, `<script>`, `<style>` and `<textarea>` blocks,
+  inline and display math, and autolinks are code: a wiki link, embed, call,
+  Markdown link or hand-written call in them ships as written, as in a fence.
+  Math is the exception for a hand-written call, because `$` is also Codex's
+  call sigil: a `$…$` span hides no call.
+- A `[[` beside a Markdown link is left to markdown-link, which already
+  reads `[[WIP] Fix](url)` and `[[Note](Note.md)]` as links. A `[[` before
+  text that is not a link, such as `[[WIP] x](has space)`, is now a leftover.
+
+### Dependencies
+
+- yaml-splice 0.5 (was 0.3), markdown-link 0.12 (was 0.9), markdown-contract 0.5
+  (was 0.4; only its `select` module is used, which did not change),
+  vfs-seam 0.3 (was 0.2) and vfs-walk 0.3 (was 0.2).
 
 ## [0.50.2](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.1...tradecraft-core/v0.50.2) - 2026-11-28
 

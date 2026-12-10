@@ -114,7 +114,10 @@ use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tradecraft_core::vfs::{Metadata, VfsError, ms_f64_to_ns, normalize};
+use tradecraft_core::vfs::{
+    Expect, Metadata, VfsError, WriteIfGuarantee, WriteOutcome, ms_f64_to_ns, normalize,
+    write_if_by_check,
+};
 use tradecraft_core::{CoreError, DirEntry, Vfs, refusal};
 use wasm_bindgen::prelude::*;
 
@@ -336,6 +339,20 @@ impl Vfs for JsVfs {
         self.host
             .remove(&as_str(path))
             .map_err(|e| thrown(path, &e))
+    }
+
+    /// The host has no compare-and-swap, so this reads, checks, then writes.
+    fn write_if(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expect: Expect<'_>,
+    ) -> Result<WriteOutcome, VfsError> {
+        write_if_by_check(self, path, bytes, expect)
+    }
+
+    fn write_if_guarantee(&self) -> WriteIfGuarantee {
+        WriteIfGuarantee::CheckThenWrite
     }
 
     fn sees_links(&self) -> bool {

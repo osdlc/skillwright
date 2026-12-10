@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use tradecraft_core::vfs::VfsError;
+use tradecraft_core::vfs::{Expect, VfsError, WriteIfGuarantee, WriteOutcome};
 use tradecraft_core::{
     BuildScope, CoreError, EntityKind, ExportMode, MemVfs, NativeVfs, VaultRequest, Vfs,
     build_vault, check_vault_root, discover_components, find_vault_root, load_vault, read_layout,
@@ -978,6 +978,17 @@ impl Vfs for DeniedMarket {
     }
     fn remove(&self, path: &Path) -> Result<(), VfsError> {
         NativeVfs.remove(path)
+    }
+    fn write_if(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expect: Expect<'_>,
+    ) -> Result<WriteOutcome, VfsError> {
+        NativeVfs.write_if(path, bytes, expect)
+    }
+    fn write_if_guarantee(&self) -> WriteIfGuarantee {
+        NativeVfs.write_if_guarantee()
     }
     fn is_symlink(&self, path: &Path) -> bool {
         NativeVfs.is_symlink(path)

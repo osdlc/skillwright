@@ -19,8 +19,9 @@
 //!    frontmatter ships as written; it is read as YAML, and a string in it
 //!    that holds a link is refused.
 //!
-//! Code is literal: nothing in a code span or fenced block is a link, an
-//! embed or a call, and it ships as written.
+//! Code is literal: nothing in code, by `markdown-link`'s
+//! [`markdown_link::code::CodeRules::SkillExport`], is a link, an embed or a
+//! call, and it ships as written.
 //!
 //! [`crate::note::read_vault_note`] still reads the body verbatim — the
 //! vault's bytes are canonical and a read must not rewrite them. Compilation

@@ -18,7 +18,8 @@
 use std::path::{Component, Path};
 
 pub use vfs_seam::{
-    DirEntry, MemVfs, Metadata, NativeVfs, PreviewWrite, Vfs, VfsError, ms_f64_to_ns, normalize,
+    DirEntry, Expect, MemVfs, Metadata, NativeVfs, PreviewWrite, Vfs, VfsError, WriteIfGuarantee,
+    WriteOutcome, ms_f64_to_ns, normalize, write_if_by_check,
 };
 
 /// Renders a relative path with forward slashes, so ids are stable across

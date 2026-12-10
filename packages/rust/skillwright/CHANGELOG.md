@@ -11,7 +11,6 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 API:
 
-- `prompt::ask` is removed.
 - `resolve::ResolvedRun` is removed. `resolve_run` and `resolve_at` return the core's `LoadedVault`; its `root` is the vault root.
 - `resolve::CommonFlags` and `commands::marketplace::ExportFlags` are removed. `resolve::RunFlags` holds the flags every verb shares, and `resolve_run` takes it in place of a `marketplace` argument. `BumpFlags::{marketplace, common, json, dry_run, yes, quiet, harnesses}` move into its new `run: RunFlags` field, and `BumpFlags::level` is `commands::bump::BumpLevel`, which replaces `tradecraft_core::BumpLevel`.
 - `config` no longer re-exports `normalize_join`, `relative_path` and `resolve_path`.
@@ -27,6 +26,14 @@ Output:
 - A build refuses with `output-changed`, writing nothing, when an owned path in `dist/<m>/` changed while it waited for confirmation.
 - A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
 - A `build.harnesses` name that is not a harness is refused as `` `<name>` is not a harness `` and names the first such name only.
+
+## [0.12.3](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.2...skillwright/v0.12.3) - 2026-12-08
+
+### Breaking
+
+API:
+
+- `prompt::ask` is removed.
 
 ## [0.12.2](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.1...skillwright/v0.12.2) - 2026-11-28
 
