@@ -9,10 +9,6 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Breaking
 
-API:
-
-- `prompt::ask` is removed.
-
 Output:
 
 - `build --json` and `check --json` over several marketplaces list each refusal with `token` and `detail` in place of `error`.
@@ -21,6 +17,14 @@ Output:
 
 - A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
 - A `build.harnesses` name that is not a harness is refused as `` `<name>` is not a harness `` and names the first such name only.
+
+## [0.12.3](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.2...skillwright/v0.12.3) - 2026-12-08
+
+### Breaking
+
+API:
+
+- `prompt::ask` is removed.
 
 ## [0.12.2](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.1...skillwright/v0.12.2) - 2026-11-28
 
