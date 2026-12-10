@@ -297,7 +297,7 @@ The syntax decides what a token is, not its target:
 | `[text](#heading)` | A link within the same file | Ships as written, not checked |
 | `[text](/abs/path)` or `[text](file:…)` | A path outside the vault | Refused |
 | `${PLUGIN_ROOT}/<path>` | A plugin-root path (rules 15 to 26) | Checks the file ships, rewrites per harness, inside code and link destinations too |
-| Anything in a code span or fenced block | Literal (rule 12) | Ships as written, with two exceptions (rule 12) |
+| Anything in code: a span, a block, math or an autolink (rule 12) | Literal (rule 12) | Ships as written, with two exceptions (rule 12) |
 
 A plugin-root path is interpreted inside code, because a command in a code
 block is where it is used. Source and output:
@@ -495,8 +495,9 @@ marketplace (rule 8, decision D2).
         path, and the character after it is not a letter `a` to `z`, a digit
         or `-`. So `/tools:setup-x` is not `/tools:setup`, and
         `/tools:setup.md` is.
-     4. A match is an error. A match in a code span or fenced block is not
-        checked and ships as written (rule 12).
+     4. A match is an error. A match in code is not checked and ships as
+        written (rule 12), except in math: `$` is also Codex's sigil, so a
+        `$…$` span hides no call.
 
      There is no escape form. To show a call string, put it in code.
 9. `\/[[x]]` ships as the text `/[[x]]`. The leftover check of rule
@@ -504,7 +505,10 @@ marketplace (rule 8, decision D2).
 10. A link into a never-ship folder is refused with the same error in every
     link form.
 11. A link to a missing file is an error that names the link.
-12. Code is literal. Nothing inside a code span or fenced block is
+12. Code is literal. Code is a code span, a fenced or indented code block,
+    a `<pre>`, `<script>`, `<style>` or `<textarea>` block, inline or display
+    math (`$…$`, `$$…$$`), or an autolink, each with its markers. These are
+    markdown-link's `CodeRules::SkillExport`. Nothing inside code is
     interpreted: no call, link or embed. A call written in code ships as
     written, so write calls in prose, where they render in backticks. There are
     two exceptions:
@@ -520,8 +524,7 @@ marketplace (rule 8, decision D2).
     - Write `\[[` to keep the brackets as text: `\[[x]]` is not interpreted
       and ships as `[[x]]`. `\![[x]]` likewise ships as `![[x]]`.
     - A leftover `[[` is an error that names the file and the text.
-    - Code spans and fenced blocks are not checked. Neither is text an escape
-      produced.
+    - Code (rule 12) is not checked. Neither is text an escape produced.
     - The build marks escapes and other text internally with the Unicode
       noncharacters U+FDD0, U+FDD1 and U+FDD2. A Markdown body or an
       embedded file that holds one is refused (`noncharacter`).
@@ -736,8 +739,7 @@ fenced block whose info string comes from its extension (rule 10).
    | Any other text file | A fenced code block (rules 9 to 14, decision D8). |
 
 3. An embed whose target does not exist is an error that names the embed. An
-   embed inside a code span or fenced block is not interpreted (section 4
-   rule 12).
+   embed inside code is not interpreted (section 4 rule 12).
 
 ### Inlining a note
 

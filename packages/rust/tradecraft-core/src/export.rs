@@ -3144,6 +3144,17 @@ mod tests {
         fn remove(&self, path: &Path) -> Result<(), crate::vfs::VfsError> {
             self.inner.remove(path)
         }
+        fn write_if(
+            &self,
+            path: &Path,
+            bytes: &[u8],
+            expect: crate::vfs::Expect<'_>,
+        ) -> Result<crate::vfs::WriteOutcome, crate::vfs::VfsError> {
+            self.inner.write_if(path, bytes, expect)
+        }
+        fn write_if_guarantee(&self) -> crate::vfs::WriteIfGuarantee {
+            self.inner.write_if_guarantee()
+        }
     }
 
     #[test]

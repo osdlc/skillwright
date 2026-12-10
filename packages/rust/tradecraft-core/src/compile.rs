@@ -19,8 +19,9 @@
 //!    frontmatter ships as written; it is read as YAML, and a string in it
 //!    that holds a link is refused.
 //!
-//! Code is literal: nothing in a code span or fenced block is a link, an
-//! embed or a call, and it ships as written.
+//! Code is literal: nothing in code, by `markdown-link`'s
+//! [`CodeRules::SkillExport`], is a link, an embed or a call, and it ships as
+//! written.
 //!
 //! [`crate::vault::read_vault_note`] still reads the body verbatim — the
 //! vault's bytes are canonical and a read must not rewrite them. Compilation
@@ -105,7 +106,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use markdown_link::code::{CodeRules, FenceLine, Fences, Spans};
+use markdown_link::code::{CodeRules, code_ranges};
 use markdown_link::{AbandonReason, BodyLinkKind, ScanOptions, scan_body_with};
 
 use crate::discover::DiscoveryWarning;
@@ -1819,11 +1820,12 @@ const SCAN: ScanOptions = ScanOptions {
     code_rules: CodeRules::SkillExport,
     skip_html_comments: true,
     self_links: true,
+    all_markdown_links: false,
 };
 
-/// Every wiki token in `markdown` that is *live* — not inside a fenced code
-/// block, an inline code span, or an HTML comment, where the same characters
-/// are content rather than references.
+/// Every wiki token in `markdown` that is *live* — not in code (by
+/// [`CodeRules::SkillExport`]) or in an HTML comment, where the same
+/// characters are content rather than references.
 ///
 /// The links and embeds are `markdown-link`'s, read under [`SCAN`]. Calls are
 /// this crate's layer over them: with `calls`, a link whose `[[` follows a
@@ -1888,13 +1890,6 @@ fn scan_wiki(markdown: &str, calls: bool) -> (Vec<WikiToken<'_>>, Vec<Leftover>)
             && sigil_at(bytes, at - 2)
         {
             tokens.push(escape_token(at - 2, at + 2));
-            continue;
-        }
-        // `[[WIP] Fix](url)` and `[[Note](Note.md)]` are Markdown links with
-        // a `[` beside them, not wikilinks gone wrong.
-        if abandoned.reason == AbandonReason::Bracket
-            && (opens_markdown_link(markdown, opens) || opens_markdown_link(markdown, opens + 1))
-        {
             continue;
         }
         leftovers.push(Leftover {
@@ -2008,9 +2003,9 @@ fn plugin_root_tokens(markdown: &str) -> Vec<WikiToken<'_>> {
 /// `markdown` that is live: not in code, not in an HTML comment. Each comes
 /// with the whole link as written, such as `[t](x.md)` or `[t]: x.md`.
 fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
-    let code = code_regions(markdown);
+    let code = code_ranges(markdown, SCAN.code_rules);
     let live = |at: usize| {
-        !code.iter().any(|(from, to)| (*from..*to).contains(&at))
+        !code.iter().any(|range| range.contains(&at))
             && markdown[..at].rfind("<!--") <= markdown[..at].rfind("-->")
     };
     let inline = markdown
@@ -2109,40 +2104,6 @@ fn link_open(markdown: &str, close: usize) -> Option<usize> {
     None
 }
 
-/// Whether the `[` at byte `at` opens a Markdown link: its brackets balance
-/// before a blank line, and the closing `]` is followed by `(` (inline) or
-/// `[` (reference). A `\`-escaped bracket does not count.
-fn opens_markdown_link(text: &str, at: usize) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.get(at) != Some(&b'[') {
-        return false;
-    }
-    let mut depth = 0usize;
-    let mut i = at;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 1,
-            b'\n' if is_blank_line(&bytes[i + 1..]) => return false,
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return matches!(bytes.get(i + 1), Some(b'(' | b'['));
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Whether `rest`, the text after a `\n`, starts with a blank line: one of
-/// only spaces, tabs and a `\r`, which ends a paragraph.
-fn is_blank_line(rest: &[u8]) -> bool {
-    rest.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r')) == Some(&b'\n')
-}
-
 /// A link's text before any `|`, trimmed, as written, without the `\` that
 /// escapes the pipe in a table cell.
 fn written_destination(inner: &str) -> &str {
@@ -2162,66 +2123,6 @@ fn fragment_of(heading: Option<String>, block: Option<String>) -> Option<String>
         (Some(heading), None) => (!heading.is_empty()).then_some(heading),
         (None, None) => None,
     }
-}
-
-/// The byte ranges of `markdown` that are code: the inside of each inline
-/// span and each fenced line, outside HTML comments.
-///
-/// Fences and inline spans are [`markdown_link::code`]'s lexer under
-/// [`CodeRules::SkillExport`], the rules [`SCAN`] gives the link scanner. A
-/// comment runs to `-->` or the end of input. All markers are ASCII, so the
-/// byte-wise scan can never split a UTF-8 character.
-fn code_regions(markdown: &str) -> Vec<(usize, usize)> {
-    let bytes = markdown.as_bytes();
-    let mut regions = Vec::new();
-    let mut offset = 0usize;
-    let mut fences = Fences::new(CodeRules::SkillExport);
-    let mut spans = Spans::new(CodeRules::SkillExport, bytes);
-
-    while offset < bytes.len() {
-        let line_start = offset == 0 || bytes[offset - 1] == b'\n';
-        if line_start {
-            let line_end = markdown[offset..]
-                .find('\n')
-                .map_or(bytes.len(), |at| offset + at);
-            let line = &bytes[offset..line_end];
-            match fences.line(line) {
-                FenceLine::Outside => spans.line(line),
-                FenceLine::Marker => {
-                    offset = advance_past(line_end, bytes.len());
-                    continue;
-                }
-                FenceLine::Inside => {
-                    regions.push((offset, line_end));
-                    offset = advance_past(line_end, bytes.len());
-                    continue;
-                }
-            }
-        }
-
-        if bytes[offset..].starts_with(b"<!--") {
-            offset = match markdown[offset + 4..].find("-->") {
-                Some(at) => offset + 4 + at + 3,
-                None => bytes.len(),
-            };
-            continue;
-        }
-
-        if bytes[offset] == b'`' {
-            let (run, close) = spans.close(offset);
-            offset = match close {
-                Some(at) => {
-                    regions.push((offset + run, at));
-                    at + run
-                }
-                None => offset + run,
-            };
-            continue;
-        }
-
-        offset += 1;
-    }
-    regions
 }
 
 /// Where the escaping `\` is when the `[[` at `offset` is escaped: right
@@ -2268,8 +2169,9 @@ fn sigil_at(bytes: &[u8], offset: usize) -> bool {
 /// Every hand-written call in `body`'s prose: each string of `forms` found
 /// where its sigil does not continue a word or path and the character after
 /// it is not `a` to `z`, a digit or `-`, with the name to write instead
-/// (spec section 4 rule 8). Code spans and fenced blocks are not read, and a
-/// `\` before the sigil does not escape it.
+/// (spec section 4 rule 8). Code, by the rules [`SCAN`] uses, is not read,
+/// except math: its `$` is also Codex's sigil, so `$…$` around two calls on
+/// one line is still prose. A `\` before the sigil does not escape it.
 fn literal_skill_calls<'b>(
     body: &'b str,
     forms: &BTreeMap<String, String>,
@@ -2278,8 +2180,11 @@ fn literal_skill_calls<'b>(
         return Vec::new();
     }
     let bytes = body.as_bytes();
-    let code = code_regions(body);
-    let in_code = |at: usize| code.iter().any(|(from, to)| (*from..*to).contains(&at));
+    let code = code_ranges(body, SCAN.code_rules);
+    let in_code = |at: usize| {
+        code.iter()
+            .any(|range| bytes[range.start] != b'$' && range.contains(&at))
+    };
     let is_name = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
     let mut found = Vec::new();
     for (at, &sigil) in bytes.iter().enumerate() {
@@ -2313,11 +2218,6 @@ fn literal_skill_calls<'b>(
     found
 }
 
-/// One past a line's `\n`, saturating at the end of input.
-fn advance_past(line_end: usize, len: usize) -> usize {
-    if line_end >= len { len } else { line_end + 1 }
-}
-
 // --- Fragment selection -----------------------------------------------------
 
 /// The slice of `body` a fragment addresses: `#^id` a block, anything else a
@@ -2346,6 +2246,20 @@ fn select_fragment(
 mod tests {
     use super::*;
     use crate::vfs::MemVfs;
+
+    /// Code is what `markdown-link` calls code: an indented block, a
+    /// `<pre>` block and display math hide a link as a fence does, and only
+    /// the live one is read.
+    #[test]
+    fn every_reader_skips_indented_code_pre_blocks_and_math() {
+        let body =
+            "Live [w](d.md).\n\n    [x](a.md)\n\n<pre>\n[y](b.md)\n</pre>\n\n$$\n[z](c.md)\n$$\n";
+        let found: Vec<&str> = markdown_destinations(body)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        assert_eq!(found, ["d.md"]);
+    }
 
     #[test]
     fn a_reference_definition_needs_a_plain_label_and_nothing_after_its_url() {
@@ -3351,6 +3265,16 @@ mod tests {
     }
 
     #[test]
+    fn the_scanner_skips_indented_code_and_raw_html_blocks() {
+        let markdown = "Intro.\n\n    See [[alpha]] here\n\n<pre>\n[[beta]]\n</pre>\n\n[[live]]\n";
+        let destinations: Vec<&str> = scan_wiki_tokens(markdown, true)
+            .iter()
+            .map(|t| t.destination)
+            .collect();
+        assert_eq!(destinations, vec!["live"]);
+    }
+
+    #[test]
     fn the_scanner_reports_spans_embeds_and_aliases() {
         let markdown = "a ![[x|alias]] b [[y]]";
         let tokens = scan_wiki_tokens(markdown, true);
@@ -3676,6 +3600,22 @@ mod tests {
             .into_iter()
             .map(|(text, _)| text)
             .collect()
+    }
+
+    #[test]
+    fn a_hand_written_call_in_indented_code_or_a_pre_block_is_not_read() {
+        let body = "Intro.\n\n    /tools:called\n\n<pre>\n$tools:called\n</pre>\n";
+        assert!(literal_texts(body).is_empty(), "{:?}", literal_texts(body));
+    }
+
+    /// `$` opens math and a Codex call alike, so math hides no call: two
+    /// calls on one line are not one `$…$` span.
+    #[test]
+    fn math_does_not_hide_a_codex_call() {
+        assert_eq!(
+            literal_texts("Run $tools:called or ($tools:called).\n"),
+            ["$tools:called", "$tools:called"]
+        );
     }
 
     #[test]
