@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking
+
+Output:
+
+- `build --json` and `check --json` over several marketplaces list each refusal with `token` and `detail` in place of `error`.
+
+### Changed
+
+- A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
+
 ## [0.12.3](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.2...skillwright/v0.12.3) - 2026-12-08
 
 ### Breaking

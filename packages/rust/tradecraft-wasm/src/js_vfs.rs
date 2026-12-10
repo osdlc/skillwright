@@ -118,7 +118,7 @@ use tradecraft_core::vfs::{
     Expect, Metadata, VfsError, WriteIfGuarantee, WriteOutcome, ms_f64_to_ns, normalize,
     write_if_by_check,
 };
-use tradecraft_core::{CoreError, DirEntry, Vfs};
+use tradecraft_core::{CoreError, DirEntry, Vfs, refusal};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -207,10 +207,10 @@ impl JsVfs {
     /// than failing the whole build before anything is attempted.
     pub fn adopt(value: JsValue) -> Result<Self, CoreError> {
         if !value.is_object() {
-            return Err(CoreError::Refused(
+            return Err(CoreError::refused(
+                refusal::INVALID_VFS,
                 "the filesystem passed to the core must be an object with readFile, readDir, \
-                 writeFile, createDirAll, exists, isExecutable, and setExecutable"
-                    .to_string(),
+                 writeFile, createDirAll, exists, isExecutable, and setExecutable",
             ));
         }
         let host: HostVfs = value.unchecked_into();

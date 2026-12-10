@@ -7,6 +7,22 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking
+
+API:
+
+- `CoreError::Refused` is `{ token, message }`. The token is a `refusal::Token`, and the new `refusal` module lists every one. `CoreError::token()`, `detail()` and `reason()` read a refusal without parsing its message.
+- `CoreError::RootNotFound` is removed.
+- `CoreError::malformed` is renamed `unreadable` and refuses with `unreadable-note`.
+- `MarketplaceRefusal` has `token` and `detail` in place of `error`.
+- `MISSING_DESCRIPTION_REASON`, `PATH_COLLISION_REASON` and `layout::LAYOUT_REASON` are removed. Use `refusal::MISSING_DESCRIPTION`, `refusal::PATH_COLLISION` and `refusal::LAYOUT`.
+- A note that is not UTF-8 is refused with `unreadable-note` (`CoreError::Refused`), not reported as `CoreError::Io`.
+- `read_vault_note` refuses a skill, agent or command note with no `description` as `missing-description` (`CoreError::Refused`), not `CoreError::Io`.
+
+### Changed
+
+- Messages say "vault root" in place of "corpus root".
+
 ## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
 
 ### Breaking
