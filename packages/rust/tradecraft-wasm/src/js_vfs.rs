@@ -267,21 +267,6 @@ impl Vfs for JsVfs {
             .map_err(|e| thrown(path, &e))
     }
 
-    // The host's file API has no compare-and-swap, so the check and the
-    // write are two calls; another writer can land between them.
-    fn write_if(
-        &self,
-        path: &Path,
-        bytes: &[u8],
-        expect: Expect<'_>,
-    ) -> Result<WriteOutcome, VfsError> {
-        write_if_by_check(self, path, bytes, expect)
-    }
-
-    fn write_if_guarantee(&self) -> WriteIfGuarantee {
-        WriteIfGuarantee::CheckThenWrite
-    }
-
     fn create_dir_all(&self, path: &Path) -> Result<(), VfsError> {
         self.host
             .create_dir_all(&as_str(path))
@@ -354,6 +339,20 @@ impl Vfs for JsVfs {
         self.host
             .remove(&as_str(path))
             .map_err(|e| thrown(path, &e))
+    }
+
+    /// The host has no compare-and-swap, so this reads, checks, then writes.
+    fn write_if(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expect: Expect<'_>,
+    ) -> Result<WriteOutcome, VfsError> {
+        write_if_by_check(self, path, bytes, expect)
+    }
+
+    fn write_if_guarantee(&self) -> WriteIfGuarantee {
+        WriteIfGuarantee::CheckThenWrite
     }
 
     fn sees_links(&self) -> bool {
