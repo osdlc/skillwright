@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "agent-adapt"
-version = "0.19.3"
+version = "0.19.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4df82345d7153616d3821f6929ab0ce85a5a14221d8334e6418bbb63dcc14ec"
+checksum = "f38eaabf529532f1589f5ef0781ec813277586bafc45469d42931e07185eb17c"
 dependencies = [
  "serde",
  "serde_json",
@@ -308,9 +308,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "frontmatter-lossless"
-version = "1.1.2"
+version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9852435f53bcb57dd6ba143016c31dbc071695c0609021f86c6e375c561d9a34"
+checksum = "30bff898eecdb2c568bc02818f82265e47258720be608fa6f7ab9982987df221"
 
 [[package]]
 name = "futures-core"
@@ -517,9 +517,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "path-guard"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d437321161206d6831fdd721e31b2ff29032fb57aa819ed7ea6c037ba6249b5"
+checksum = "42b67b1ac128048e301bebb00fbf98b7e9d99a2616d5752adccb42ab1c57efac"
 dependencies = [
  "thiserror",
 ]
@@ -974,9 +974,9 @@ checksum = "6af6ae20167a9ece4bcb41af5b80f8a1f1df981f6391189ce00fd257af04126a"
 
 [[package]]
 name = "typed-git"
-version = "0.4.0"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eee32606fd4009886067f47bdd004ea14d30c726a8cd655e45749fcf460d7a53"
+checksum = "4760de8e5924069f718f7f206cf20254ca8eae7fced4d2c76e0cadfd4aec4073"
 dependencies = [
  "log",
  "thiserror",
