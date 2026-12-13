@@ -58,7 +58,7 @@ frontmatter-lossless = "1.1.2"
 markdown-contract = { version = "0.5.0", default-features = false }
 markdown-link = "0.12.0"
 path-guard = "0.3.3"
-typed-git = "0.4.0"
+typed-git = "0.25.0"
 vfs-seam = { version = "0.3.0", default-features = false }
 vfs-walk = "0.3.0"
 yaml-splice = "0.5.0"

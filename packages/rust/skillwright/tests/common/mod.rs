@@ -40,14 +40,18 @@ pub fn vault_str(vault: &Path) -> String {
 /// identity, so a test reads the same on any machine. Its stdout.
 #[allow(dead_code)]
 pub fn git(repo: &Path, args: &[&str]) -> String {
-    let mut cmd = typed_git::git();
-    cmd.dir(repo)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "T")
-        .env("GIT_AUTHOR_EMAIL", "t@t.invalid")
-        .env("GIT_COMMITTER_NAME", "T")
-        .env("GIT_COMMITTER_EMAIL", "t@t.invalid");
-    cmd.run().unwrap()
+    typed_git::Git::new(repo)
+        .with_envs([
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_AUTHOR_NAME", "T"),
+            ("GIT_AUTHOR_EMAIL", "t@t.invalid"),
+            ("GIT_COMMITTER_NAME", "T"),
+            ("GIT_COMMITTER_EMAIL", "t@t.invalid"),
+        ])
+        .raw_checked(args)
+        .unwrap()
+        .stdout_lossy()
+        .trim()
+        .to_owned()
 }

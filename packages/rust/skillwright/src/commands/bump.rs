@@ -28,6 +28,7 @@ use tradecraft_core::{
     dist_dir, is_vault_root, next_version, owned_paths, packs_path, parse_semver,
     plugin_manifest_path, read_version, set_version,
 };
+use typed_git::{Git, LsTreeOptions};
 
 use crate::ctx::CommandContext;
 use crate::exit::{EXIT_OK, EXIT_REFUSED, refused, usage_error};
@@ -875,13 +876,9 @@ impl BuiltRef {
             ))
         };
         let root = run.vault.canonicalize().unwrap_or(run.vault.clone());
-        let repo = match typed_git::git()
-            .dir(&root)
-            .args(&["rev-parse", "--show-toplevel"])
-            .run()
-        {
-            Ok(top) => PathBuf::from(top),
-            Err(_) => {
+        let repo = match Git::new(&root).top_level() {
+            Ok(Some(top)) => top,
+            Ok(None) | Err(_) => {
                 return fail(
                     ctx,
                     format!(
@@ -892,7 +889,7 @@ impl BuiltRef {
             }
         };
         let repo = repo.canonicalize().unwrap_or(repo);
-        let Ok(sha) = typed_git::query::resolve_commit(&repo, since) else {
+        let Ok(Some(sha)) = Git::new(&repo).resolve_ref(&format!("{since}^{{commit}}")) else {
             return fail(
                 ctx,
                 format!("is neither a directory nor a commit in {}", repo.display()),
@@ -1066,17 +1063,17 @@ fn attribute_files(path: &str) -> Vec<String> {
         .collect()
 }
 
-/// `git` in `repo`, reading every pathspec as a literal path: a `*` or `[`
-/// in a folder name is part of the name. `checkout` globs without it;
+/// A git client in `repo`, reading every pathspec as a literal path: a `*`
+/// or `[` in a folder name is part of the name. `checkout` globs without it;
 /// `ls-tree` reads paths literally anyway.
-fn literal_git(repo: &Path) -> typed_git::GitCommand {
-    let mut cmd = typed_git::git();
-    cmd.dir(repo).env("GIT_LITERAL_PATHSPECS", "1");
+fn literal_git(repo: &Path) -> Git {
+    let git = Git::new(repo).with_env("GIT_LITERAL_PATHSPECS", "1");
     // Unit tests read no machine-wide git config.
     #[cfg(test)]
-    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    cmd
+    let git = git
+        .with_env("GIT_CONFIG_NOSYSTEM", "1")
+        .with_env("GIT_CONFIG_GLOBAL", "/dev/null");
+    git
 }
 
 /// Whether `sha` holds a symlink at, above or under any of `paths`.
@@ -1093,22 +1090,14 @@ fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String>
             (1..=parts.len()).map(move |depth| parts[..depth].join("/"))
         })
         .collect();
+    // `repo` is the top level, so each path reads from the tree's root.
     let links = |recursive: bool, paths: &mut dyn Iterator<Item = &String>| {
-        let mut cmd = literal_git(repo);
-        cmd.args(&["ls-tree", "-z", "--full-tree"]);
-        if recursive {
-            cmd.arg("-r");
-        }
-        cmd.arg(sha).arg("--");
-        for path in paths {
-            cmd.arg(path);
-        }
-        cmd.run()
-            .map(|listing| {
-                listing
-                    .split('\0')
-                    .any(|entry| entry.starts_with("120000 "))
-            })
+        let opts = LsTreeOptions::new()
+            .recursive(recursive)
+            .paths(paths.cloned());
+        literal_git(repo)
+            .ls_tree(sha, &opts)
+            .map(|entries| entries.iter().any(|entry| entry.mode == "120000"))
             .map_err(|err| err.to_string())
     };
     Ok(links(false, &mut chain.iter())? || links(true, &mut paths.iter())?)
@@ -1119,15 +1108,11 @@ fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<Str
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let mut cmd = literal_git(repo);
-    cmd.args(&["ls-tree", "-z", "--name-only", "--full-tree"])
-        .arg(sha)
-        .arg("--");
-    for candidate in candidates {
-        cmd.arg(candidate);
-    }
-    let listing = cmd.run().map_err(|err| err.to_string())?;
-    let held: Vec<&str> = listing.split('\0').collect();
+    // `repo` is the top level, so each candidate reads from the tree's root.
+    let entries = literal_git(repo)
+        .ls_tree(sha, &LsTreeOptions::new().paths(candidates.iter().cloned()))
+        .map_err(|err| err.to_string())?;
+    let held: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
     // `ls-tree` lists the deepest match, so a folder may show only as the
     // entries under it.
     Ok(candidates
@@ -1153,33 +1138,31 @@ fn check_out_paths(
     if pathspecs.is_empty() {
         return Ok(());
     }
-    let mut cmd = literal_git(repo);
-    // A private index, so the repository's own is never read or written.
-    cmd.env("GIT_INDEX_FILE", index.to_string_lossy())
+    let git = literal_git(repo)
+        .with_work_tree(dest)
+        // A private index, so the repository's own is never read or written.
+        .with_env("GIT_INDEX_FILE", index)
         // LFS files stay pointers.
-        .env("GIT_LFS_SKIP_SMUDGE", "1")
-        .args(&[
-            "-c",
-            // Runs none of the repository's hooks.
-            "core.hooksPath=/dev/null",
-            "-c",
-            // `core.hooksPath` does not cover an fsmonitor command.
-            "core.fsmonitor=false",
-            "-c",
-            // A split index writes its shared part into the repository's `.git`.
-            "core.splitIndex=false",
-            "-c",
-            // A sparse repository does not filter the baseline.
-            "core.sparseCheckout=false",
-        ])
-        .arg(format!("--work-tree={}", dest.to_string_lossy()))
-        .args(&["checkout", "--quiet"])
-        .arg(sha)
-        .arg("--");
-    for path in pathspecs {
-        cmd.arg(path);
-    }
-    cmd.run().map(drop).map_err(|err| err.to_string())
+        .with_env("GIT_LFS_SKIP_SMUDGE", "1")
+        // Runs none of the repository's hooks.
+        .with_config("core.hooksPath", "/dev/null")
+        // `core.hooksPath` does not cover an fsmonitor command.
+        .with_config("core.fsmonitor", "false")
+        // A split index writes its shared part into the repository's `.git`.
+        .with_config("core.splitIndex", "false")
+        // A sparse repository does not filter the baseline.
+        .with_config("core.sparseCheckout", "false");
+    // No verb checks out paths from a commit into another work tree.
+    let mut args = vec![
+        "checkout".into(),
+        "--quiet".into(),
+        sha.to_owned(),
+        "--".into(),
+    ];
+    args.extend(pathspecs.iter().cloned());
+    git.raw_checked(args)
+        .map(drop)
+        .map_err(|err| err.to_string())
 }
 
 /// Claims a baseline under `baselines`: an `<id>.lock`, created and locked.
@@ -1238,7 +1221,7 @@ fn prune_stale_baselines(baselines: &Path, repo: &Path) {
         // Removes an older run's worktree and its registration, and only that
         // one. Fails on a checkout that is not a worktree, as every new one
         // is; `remove_dir_all` does the work then.
-        let _ = typed_git::worktree::remove(repo, &dir.join("checkout"));
+        let _ = Git::new(repo).worktree_discard(dir.join("checkout"));
         let _ = std::fs::remove_dir_all(&dir);
         drop(file);
         let _ = std::fs::remove_file(&path);
@@ -1286,16 +1269,20 @@ mod tests {
     /// Runs `git` in `repo` with no system or global config and a fixed
     /// identity. Its stdout.
     fn git(repo: &Path, args: &[&str]) -> String {
-        let mut cmd = typed_git::git();
-        cmd.dir(repo)
-            .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "T")
-            .env("GIT_AUTHOR_EMAIL", "t@t.invalid")
-            .env("GIT_COMMITTER_NAME", "T")
-            .env("GIT_COMMITTER_EMAIL", "t@t.invalid");
-        cmd.run().unwrap()
+        Git::new(repo)
+            .with_envs([
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_AUTHOR_NAME", "T"),
+                ("GIT_AUTHOR_EMAIL", "t@t.invalid"),
+                ("GIT_COMMITTER_NAME", "T"),
+                ("GIT_COMMITTER_EMAIL", "t@t.invalid"),
+            ])
+            .raw_checked(args)
+            .unwrap()
+            .stdout_lossy()
+            .trim()
+            .to_owned()
     }
 
     fn write(path: &Path, text: &str) {
