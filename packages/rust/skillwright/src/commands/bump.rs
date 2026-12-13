@@ -28,7 +28,7 @@ use tradecraft_core::{
     dist_dir, is_vault_root, next_version, owned_paths, packs_path, parse_semver,
     plugin_manifest_path, read_version, set_version,
 };
-use typed_git::{Git, GitFailure, LsTreeOptions};
+use typed_git::{Git, GitFailure, LsTreeOptions, RestoreOptions};
 
 use crate::ctx::CommandContext;
 use crate::exit::{EXIT_OK, EXIT_REFUSED, refused, usage_error};
@@ -893,7 +893,7 @@ impl BuiltRef {
                     format!(
                         "is not a directory, and git could not read {}: {}",
                         root.display(),
-                        git_error(&err)
+                        git_error(err)
                     ),
                 );
             }
@@ -1074,7 +1074,7 @@ fn attribute_files(path: &str) -> Vec<String> {
 }
 
 /// A git client in `repo`, reading every pathspec as a literal path: a `*`
-/// or `[` in a folder name is part of the name. `checkout` globs without it;
+/// or `[` in a folder name is part of the name. `restore` globs without it;
 /// `ls-tree` reads paths literally anyway.
 fn literal_git(repo: &Path) -> Git {
     let git = Git::new(repo).with_env("GIT_LITERAL_PATHSPECS", "1");
@@ -1101,16 +1101,14 @@ fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String>
         })
         .collect();
     // `repo` is the top level, so each path reads from the tree's root.
-    let links = |recursive: bool, paths: &mut dyn Iterator<Item = &String>| {
-        let opts = LsTreeOptions::new()
-            .recursive(recursive)
-            .paths(paths.cloned());
+    let has_link = |opts: LsTreeOptions| {
         literal_git(repo)
             .ls_tree(sha, &opts)
             .map(|entries| entries.iter().any(|entry| entry.mode == "120000"))
-            .map_err(|err| git_error(&err))
+            .map_err(git_error)
     };
-    Ok(links(false, &mut chain.iter())? || links(true, &mut paths.iter())?)
+    Ok(has_link(LsTreeOptions::new().paths(&chain))?
+        || has_link(LsTreeOptions::new().recursive(true).paths(paths))?)
 }
 
 /// The `candidates` that `sha` holds, as a file or a folder, in order.
@@ -1120,8 +1118,8 @@ fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<Str
     }
     // `repo` is the top level, so each candidate reads from the tree's root.
     let entries = literal_git(repo)
-        .ls_tree(sha, &LsTreeOptions::new().paths(candidates.iter().cloned()))
-        .map_err(|err| git_error(&err))?;
+        .ls_tree(sha, &LsTreeOptions::new().paths(candidates))
+        .map_err(git_error)?;
     let held: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
     // `ls-tree` lists the deepest match, so a folder may show only as the
     // entries under it.
@@ -1137,7 +1135,7 @@ fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<Str
 
 /// Writes `pathspecs` as they are at `sha` into `dest`, which must exist.
 /// Moves no `HEAD` and registers no worktree. An empty set runs nothing,
-/// since a checkout with no pathspec switches `HEAD`.
+/// since `restore` refuses one.
 fn check_out_paths(
     repo: &Path,
     sha: &str,
@@ -1162,22 +1160,14 @@ fn check_out_paths(
         .with_config("core.splitIndex", "false")
         // A sparse repository does not filter the baseline.
         .with_config("core.sparseCheckout", "false");
-    // No verb checks out paths from a commit into another work tree.
-    let mut args = vec![
-        "checkout".into(),
-        "--quiet".into(),
-        sha.to_owned(),
-        "--".into(),
-    ];
-    args.extend(pathspecs.iter().cloned());
-    git.raw_checked(args)
-        .map(drop)
-        .map_err(|err| git_error(&err))
+    let paths: Vec<&str> = pathspecs.iter().map(String::as_str).collect();
+    git.restore(&paths, &RestoreOptions::new().source(sha).worktree(true))
+        .map_err(git_error)
 }
 
 /// `err`'s one line, then the rest of git's own output: the line is the
 /// output's first, so only what follows it is added.
-fn git_error(err: &GitFailure) -> String {
+fn git_error(err: GitFailure) -> String {
     let detail = err.detail().unwrap_or("").trim();
     let rest = detail
         .strip_prefix(err.message())
