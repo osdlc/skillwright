@@ -1075,7 +1075,7 @@ fn attribute_files(path: &str) -> Vec<String> {
 
 /// A git client in `repo`, reading every pathspec as a literal path: a `*`
 /// or `[` in a folder name is part of the name. `restore` globs without it;
-/// `ls-tree` reads paths literally anyway.
+/// `ls-tree` already reads paths literally.
 fn literal_git(repo: &Path) -> Git {
     let git = Git::new(repo).with_env("GIT_LITERAL_PATHSPECS", "1");
     // Unit tests read no machine-wide git config.
@@ -1088,7 +1088,8 @@ fn literal_git(repo: &Path) -> Git {
 
 /// Whether `sha` holds a symlink at, above or under any of `paths`.
 /// Non-recursively, a link above a path shows as itself, since `ls-tree`
-/// cannot descend through it.
+/// cannot descend through it. `repo` is the top level: `ls-tree` reads
+/// `paths` from it.
 fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String> {
     if paths.is_empty() {
         return Ok(false);
@@ -1100,7 +1101,6 @@ fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String>
             (1..=parts.len()).map(move |depth| parts[..depth].join("/"))
         })
         .collect();
-    // `repo` is the top level, so each path reads from the tree's root.
     let has_link = |opts: LsTreeOptions| {
         literal_git(repo)
             .ls_tree(sha, &opts)
@@ -1112,11 +1112,11 @@ fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String>
 }
 
 /// The `candidates` that `sha` holds, as a file or a folder, in order.
+/// `repo` is the top level: `ls-tree` reads `candidates` from it.
 fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<String>, String> {
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    // `repo` is the top level, so each candidate reads from the tree's root.
     let entries = literal_git(repo)
         .ls_tree(sha, &LsTreeOptions::new().paths(candidates))
         .map_err(git_error)?;
@@ -1165,8 +1165,8 @@ fn check_out_paths(
         .map_err(git_error)
 }
 
-/// `err`'s one line, then the rest of git's own output: the line is the
-/// output's first, so only what follows it is added.
+/// `err`'s `git <verb>: <message>` line, then what git printed after
+/// `message`, which is the first line of its output.
 fn git_error(err: GitFailure) -> String {
     let detail = err.detail().unwrap_or("").trim();
     let rest = detail
