@@ -28,7 +28,7 @@ use tradecraft_core::{
     dist_dir, is_vault_root, next_version, owned_paths, packs_path, parse_semver,
     plugin_manifest_path, read_version, set_version,
 };
-use typed_git::{Git, LsTreeOptions};
+use typed_git::{Git, GitFailure, LsTreeOptions};
 
 use crate::ctx::CommandContext;
 use crate::exit::{EXIT_OK, EXIT_REFUSED, refused, usage_error};
@@ -878,12 +878,22 @@ impl BuiltRef {
         let root = run.vault.canonicalize().unwrap_or(run.vault.clone());
         let repo = match Git::new(&root).top_level() {
             Ok(Some(top)) => top,
-            Ok(None) | Err(_) => {
+            Ok(None) => {
                 return fail(
                     ctx,
                     format!(
                         "is not a directory, and {} is not in a git repository",
                         root.display()
+                    ),
+                );
+            }
+            Err(err) => {
+                return fail(
+                    ctx,
+                    format!(
+                        "is not a directory, and git could not read {}: {}",
+                        root.display(),
+                        git_error(&err)
                     ),
                 );
             }
@@ -1098,7 +1108,7 @@ fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String>
         literal_git(repo)
             .ls_tree(sha, &opts)
             .map(|entries| entries.iter().any(|entry| entry.mode == "120000"))
-            .map_err(|err| err.to_string())
+            .map_err(|err| git_error(&err))
     };
     Ok(links(false, &mut chain.iter())? || links(true, &mut paths.iter())?)
 }
@@ -1111,7 +1121,7 @@ fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<Str
     // `repo` is the top level, so each candidate reads from the tree's root.
     let entries = literal_git(repo)
         .ls_tree(sha, &LsTreeOptions::new().paths(candidates.iter().cloned()))
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| git_error(&err))?;
     let held: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
     // `ls-tree` lists the deepest match, so a folder may show only as the
     // entries under it.
@@ -1162,7 +1172,22 @@ fn check_out_paths(
     args.extend(pathspecs.iter().cloned());
     git.raw_checked(args)
         .map(drop)
-        .map_err(|err| err.to_string())
+        .map_err(|err| git_error(&err))
+}
+
+/// `err`'s one line, then the rest of git's own output: the line is the
+/// output's first, so only what follows it is added.
+fn git_error(err: &GitFailure) -> String {
+    let detail = err.detail().unwrap_or("").trim();
+    let rest = detail
+        .strip_prefix(err.message())
+        .unwrap_or(detail)
+        .trim_start();
+    if rest.is_empty() {
+        err.to_string()
+    } else {
+        format!("{err}\n{rest}")
+    }
 }
 
 /// Claims a baseline under `baselines`: an `<id>.lock`, created and locked.
