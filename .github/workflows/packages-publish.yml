@@ -1,0 +1,49 @@
+# Releases the npm libraries under packages/ts/ with Changesets on every push
+# to main: ts-packages-release.yml, from osdlc/osdlc, opens the Version
+# Packages pull request, or publishes the versions not on npm yet. Only
+# `@osdlc/skillwright-fields` is public; `@osdlc/tradecraft-wasm` is private,
+# so Changesets versions it but never publishes it.
+#
+# This route is held until the owner sets it up. Merging this file publishes
+# nothing: the release refuses a package that is not on npm yet, and the owner
+# stages `@osdlc/skillwright-fields` once (a placeholder publish, then its
+# trusted publisher on npmjs.com naming this file, packages-publish.yml). The
+# file keeps its name. The steps are in
+# packages/ts/skillwright-fields/CONTRIBUTING.md.
+#
+# Needs, in the `release-plz` environment: the secret RELEASE_PLZ_APP_PRIVATE_KEY
+# and the variable RELEASE_PLZ_APP_CLIENT_ID (the osdlc-release App's client ID).
+#
+# `ts-checks` is false: the shared workflow's build step would also build
+# tradecraft-wasm, which needs the Rust-built wasm. The package builds in its
+# own `prepack`, and the `ts` workflow's `packages` job runs publint and attw
+# on the pack for every pull request.
+#
+# The pull request that merged ran the `ts` checks; this workflow does not run
+# them again.
+name: packages-publish
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: packages-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # The environment, App and trusted publisher exist only in osdlc/skillwright.
+    if: github.repository == 'osdlc/skillwright'
+    permissions:
+      contents: write
+      id-token: write
+    uses: osdlc/osdlc/.github/workflows/ts-packages-release.yml@671563cee5ab3bf96da8c354bc0db476cf642e18
+    with:
+      app-client-id: ${{ vars.RELEASE_PLZ_APP_CLIENT_ID }}
+      ts-checks: false
+      package-globs: packages/ts/*
+    secrets:
+      RELEASE_PLZ_APP_PRIVATE_KEY: ${{ secrets.RELEASE_PLZ_APP_PRIVATE_KEY }}
