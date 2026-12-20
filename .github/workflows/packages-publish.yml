@@ -4,15 +4,21 @@
 # `@osdlc/skillwright-fields` is public; `@osdlc/tradecraft-wasm` is private,
 # so Changesets versions it but never publishes it.
 #
-# This route is held until the owner sets it up. Merging this file publishes
-# nothing: the release refuses a package that is not on npm yet, and the owner
-# stages `@osdlc/skillwright-fields` once (a placeholder publish, then its
-# trusted publisher on npmjs.com naming this file, packages-publish.yml). The
-# file keeps its name. The steps are in
-# packages/ts/skillwright-fields/CONTRIBUTING.md.
+# Stage the package before merging this file. Every push to main runs the
+# release, and its "Refuse a package that is not on npm yet" step fails (E404)
+# until the owner has staged `@osdlc/skillwright-fields` once (a placeholder
+# publish) and added its trusted publisher on npmjs.com: repository
+# osdlc/skillwright, workflow packages-publish.yml, environment release-plz.
+# The file keeps its name. The steps are in
+# packages/ts/skillwright-fields/CONTRIBUTING.md. The shared workflow has no
+# way to skip a package that is not staged yet.
 #
-# Needs, in the `release-plz` environment: the secret RELEASE_PLZ_APP_PRIVATE_KEY
-# and the variable RELEASE_PLZ_APP_CLIENT_ID (the osdlc-release App's client ID).
+# Needs: the repository (or organisation) variable RELEASE_PLZ_APP_CLIENT_ID,
+# the osdlc-release App's Client ID (`Iv...`, not the numeric RELEASE_PLZ_APP_ID).
+# The caller job has no environment, so it reads a repository variable; an
+# environment-scoped one resolves empty. The secret RELEASE_PLZ_APP_PRIVATE_KEY
+# comes from the `release-plz` environment, which the shared workflow's
+# `version` job enters.
 #
 # `ts-checks` is false: the shared workflow's build step would also build
 # tradecraft-wasm, which needs the Rust-built wasm. The package builds in its
