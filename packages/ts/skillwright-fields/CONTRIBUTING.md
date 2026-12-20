@@ -58,4 +58,4 @@ Releases run from `.github/workflows/packages-publish.yml` with Changesets, and 
 trusted publishing. The first publish of a new package is a one-time step by an owner: publish a
 placeholder with `npm publish --access public` from a signed-in session, then add the trusted
 publisher on npmjs.com for repository `osdlc/skillwright`, workflow `packages-publish.yml`,
-environment `release-plz`. After that the workflow publishes every version that is not on npm.
+and no environment: npm checks the calling job, which has none. After that the workflow publishes every version that is not on npm.

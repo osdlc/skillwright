@@ -8,7 +8,8 @@
 # release, and its "Refuse a package that is not on npm yet" step fails (E404)
 # until the owner has staged `@osdlc/skillwright-fields` once (a placeholder
 # publish) and added its trusted publisher on npmjs.com: repository
-# osdlc/skillwright, workflow packages-publish.yml, environment release-plz.
+# osdlc/skillwright, workflow packages-publish.yml, no environment (npm
+# checks the calling job, which has none).
 # The file keeps its name. The steps are in
 # packages/ts/skillwright-fields/CONTRIBUTING.md. The shared workflow has no
 # way to skip a package that is not staged yet.
