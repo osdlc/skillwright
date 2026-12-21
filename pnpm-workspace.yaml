@@ -4,6 +4,7 @@ packages:
 # Shared versions. A package or the root names one as `"catalog:"` so a bump
 # is one edit here.
 catalog:
+  '@changesets/cli': 3.0.3
   '@types/node': ^26.1.0
   '@vitest/coverage-v8': ^5.0.5
   oxlint: ^1.65.0
