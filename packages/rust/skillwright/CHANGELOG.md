@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.4](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.12.4) - 2026-12-21
+
+### Dependencies
+
+- Updated the following local packages: tradecraft-core
+
 ## [0.12.3](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.2...skillwright/v0.12.3) - 2026-12-08
 
 ### Breaking
