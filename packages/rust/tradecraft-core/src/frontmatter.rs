@@ -1074,6 +1074,22 @@ mod tests {
         assert!(err.to_string().contains("descripton"), "{err}");
     }
 
+    /// The four `arguments` rules accept and refuse the same lists as
+    /// `@osdlc/skillwright-fields`' `validateArguments`: both read
+    /// `tests/fixtures/field-parity.json`.
+    #[test]
+    fn arguments_rules_match_the_shared_vectors() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/field-parity.json")).unwrap();
+        let cases = fixture["arguments"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let outcome = read(json!({"description": "d", "arguments": case["arguments"]}));
+            let valid = case["valid"].as_bool().unwrap();
+            assert_eq!(outcome.is_ok(), valid, "{}: {outcome:?}", case["case"]);
+        }
+    }
+
     #[test]
     fn a_name_that_is_not_a_slug_is_refused() {
         for bad in [

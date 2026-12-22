@@ -48,6 +48,8 @@ API:
 - When the host cannot resolve the marketplace folder, or a folder the walk is inside, while checking a symlink, `read_layout` refuses with `unsafe-path` in place of an `Io` error.
 - `VaultPlan::commit` re-reads each `dist/<m>/` and refuses with the new `output-changed` token, writing nothing, when an owned path changed since `plan` read it. A build that rendered again after its prompt had the same protection.
 
+## [0.51.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.51.1) - 2026-12-21
+
 ## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
 
 ### Breaking
