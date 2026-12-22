@@ -39,6 +39,8 @@ API:
 - `UnitStatus` is `Same` or `Differs` in place of `Ok`, `Drift`, `Written` and `Unchanged`. A report's `mode` gives the verb: a check reads `same` as ok and `differs` as drift, a build reads them as unchanged and written.
 - `VaultPlan::commit` re-reads each `dist/<m>/` and refuses with the new `output-changed` token, writing nothing, when an owned path changed since `plan` read it. A build that rendered again after its prompt had the same protection.
 
+## [0.51.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.51.1) - 2026-12-21
+
 ## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
 
 ### Breaking

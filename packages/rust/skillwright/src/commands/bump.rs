@@ -28,6 +28,7 @@ use tradecraft_core::{
     Vfs, build_vault, dist_dir, is_vault_root, next_version, owned_paths, parse_semver,
     read_version, refusal, set_version,
 };
+use typed_git::{Git, GitFailure, LsTreeOptions, RestoreOptions};
 
 use crate::ctx::CommandContext;
 use crate::exit::{EXIT_OK, EXIT_REFUSED, failed, refused, usage_error};
@@ -855,13 +856,9 @@ impl BuiltRef {
             ))
         };
         let root = loaded.root.canonicalize().unwrap_or(loaded.root.clone());
-        let repo = match typed_git::git()
-            .dir(&root)
-            .args(&["rev-parse", "--show-toplevel"])
-            .run()
-        {
-            Ok(top) => PathBuf::from(top),
-            Err(_) => {
+        let repo = match Git::new(&root).top_level() {
+            Ok(Some(top)) => top,
+            Ok(None) => {
                 return fail(
                     ctx,
                     format!(
@@ -870,9 +867,19 @@ impl BuiltRef {
                     ),
                 );
             }
+            Err(err) => {
+                return fail(
+                    ctx,
+                    format!(
+                        "is not a directory, and git could not read {}: {}",
+                        root.display(),
+                        git_error(err)
+                    ),
+                );
+            }
         };
         let repo = repo.canonicalize().unwrap_or(repo);
-        let Ok(sha) = typed_git::query::resolve_commit(&repo, since) else {
+        let Ok(Some(sha)) = Git::new(&repo).resolve_ref(&format!("{since}^{{commit}}")) else {
             return fail(
                 ctx,
                 format!("is neither a directory nor a commit in {}", repo.display()),
@@ -1038,22 +1045,23 @@ fn attribute_files(path: &str) -> Vec<String> {
         .collect()
 }
 
-/// `git` in `repo`, reading every pathspec as a literal path: a `*` or `[`
-/// in a folder name is part of the name. `checkout` globs without it;
-/// `ls-tree` reads paths literally anyway.
-fn literal_git(repo: &Path) -> typed_git::GitCommand {
-    let mut cmd = typed_git::git();
-    cmd.dir(repo).env("GIT_LITERAL_PATHSPECS", "1");
+/// A git client in `repo`, reading every pathspec as a literal path: a `*`
+/// or `[` in a folder name is part of the name. `restore` globs without it;
+/// `ls-tree` already reads paths literally.
+fn literal_git(repo: &Path) -> Git {
+    let git = Git::new(repo).with_env("GIT_LITERAL_PATHSPECS", "1");
     // Unit tests read no machine-wide git config.
     #[cfg(test)]
-    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    cmd
+    let git = git
+        .with_env("GIT_CONFIG_NOSYSTEM", "1")
+        .with_env("GIT_CONFIG_GLOBAL", "/dev/null");
+    git
 }
 
 /// Whether `sha` holds a symlink at, above or under any of `paths`.
 /// Non-recursively, a link above a path shows as itself, since `ls-tree`
-/// cannot descend through it.
+/// cannot descend through it. `repo` is the top level: `ls-tree` reads
+/// `paths` from it.
 fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String> {
     if paths.is_empty() {
         return Ok(false);
@@ -1065,41 +1073,26 @@ fn has_symlink(repo: &Path, sha: &str, paths: &[String]) -> Result<bool, String>
             (1..=parts.len()).map(move |depth| parts[..depth].join("/"))
         })
         .collect();
-    let links = |recursive: bool, paths: &mut dyn Iterator<Item = &String>| {
-        let mut cmd = literal_git(repo);
-        cmd.args(&["ls-tree", "-z", "--full-tree"]);
-        if recursive {
-            cmd.arg("-r");
-        }
-        cmd.arg(sha).arg("--");
-        for path in paths {
-            cmd.arg(path);
-        }
-        cmd.run()
-            .map(|listing| {
-                listing
-                    .split('\0')
-                    .any(|entry| entry.starts_with("120000 "))
-            })
-            .map_err(|err| err.to_string())
+    let has_link = |opts: LsTreeOptions| {
+        literal_git(repo)
+            .ls_tree(sha, &opts)
+            .map(|entries| entries.iter().any(|entry| entry.mode == "120000"))
+            .map_err(git_error)
     };
-    Ok(links(false, &mut chain.iter())? || links(true, &mut paths.iter())?)
+    Ok(has_link(LsTreeOptions::new().paths(&chain))?
+        || has_link(LsTreeOptions::new().recursive(true).paths(paths))?)
 }
 
 /// The `candidates` that `sha` holds, as a file or a folder, in order.
+/// `repo` is the top level: `ls-tree` reads `candidates` from it.
 fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<String>, String> {
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let mut cmd = literal_git(repo);
-    cmd.args(&["ls-tree", "-z", "--name-only", "--full-tree"])
-        .arg(sha)
-        .arg("--");
-    for candidate in candidates {
-        cmd.arg(candidate);
-    }
-    let listing = cmd.run().map_err(|err| err.to_string())?;
-    let held: Vec<&str> = listing.split('\0').collect();
+    let entries = literal_git(repo)
+        .ls_tree(sha, &LsTreeOptions::new().paths(candidates))
+        .map_err(git_error)?;
+    let held: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
     // `ls-tree` lists the deepest match, so a folder may show only as the
     // entries under it.
     Ok(candidates
@@ -1114,7 +1107,7 @@ fn paths_at_ref(repo: &Path, sha: &str, candidates: &[String]) -> Result<Vec<Str
 
 /// Writes `pathspecs` as they are at `sha` into `dest`, which must exist.
 /// Moves no `HEAD` and registers no worktree. An empty set runs nothing,
-/// since a checkout with no pathspec switches `HEAD`.
+/// since `restore` refuses one.
 fn check_out_paths(
     repo: &Path,
     sha: &str,
@@ -1125,33 +1118,38 @@ fn check_out_paths(
     if pathspecs.is_empty() {
         return Ok(());
     }
-    let mut cmd = literal_git(repo);
-    // A private index, so the repository's own is never read or written.
-    cmd.env("GIT_INDEX_FILE", index.to_string_lossy())
+    let git = literal_git(repo)
+        .with_work_tree(dest)
+        // A private index, so the repository's own is never read or written.
+        .with_env("GIT_INDEX_FILE", index)
         // LFS files stay pointers.
-        .env("GIT_LFS_SKIP_SMUDGE", "1")
-        .args(&[
-            "-c",
-            // Runs none of the repository's hooks.
-            "core.hooksPath=/dev/null",
-            "-c",
-            // `core.hooksPath` does not cover an fsmonitor command.
-            "core.fsmonitor=false",
-            "-c",
-            // A split index writes its shared part into the repository's `.git`.
-            "core.splitIndex=false",
-            "-c",
-            // A sparse repository does not filter the baseline.
-            "core.sparseCheckout=false",
-        ])
-        .arg(format!("--work-tree={}", dest.to_string_lossy()))
-        .args(&["checkout", "--quiet"])
-        .arg(sha)
-        .arg("--");
-    for path in pathspecs {
-        cmd.arg(path);
+        .with_env("GIT_LFS_SKIP_SMUDGE", "1")
+        // Runs none of the repository's hooks.
+        .with_config("core.hooksPath", "/dev/null")
+        // `core.hooksPath` does not cover an fsmonitor command.
+        .with_config("core.fsmonitor", "false")
+        // A split index writes its shared part into the repository's `.git`.
+        .with_config("core.splitIndex", "false")
+        // A sparse repository does not filter the baseline.
+        .with_config("core.sparseCheckout", "false");
+    let paths: Vec<&str> = pathspecs.iter().map(String::as_str).collect();
+    git.restore(&paths, &RestoreOptions::new().source(sha).worktree(true))
+        .map_err(git_error)
+}
+
+/// `err`'s `git <verb>: <message>` line, then what git printed after
+/// `message`, which is the first line of its output.
+fn git_error(err: GitFailure) -> String {
+    let detail = err.detail().unwrap_or("").trim();
+    let rest = detail
+        .strip_prefix(err.message())
+        .unwrap_or(detail)
+        .trim_start();
+    if rest.is_empty() {
+        err.to_string()
+    } else {
+        format!("{err}\n{rest}")
     }
-    cmd.run().map(drop).map_err(|err| err.to_string())
 }
 
 /// Claims a baseline under `baselines`: an `<id>.lock`, created and locked.
@@ -1210,7 +1208,7 @@ fn prune_stale_baselines(baselines: &Path, repo: &Path) {
         // Removes an older run's worktree and its registration, and only that
         // one. Fails on a checkout that is not a worktree, as every new one
         // is; `remove_dir_all` does the work then.
-        let _ = typed_git::worktree::remove(repo, &dir.join("checkout"));
+        let _ = Git::new(repo).worktree_discard(dir.join("checkout"));
         let _ = std::fs::remove_dir_all(&dir);
         drop(file);
         let _ = std::fs::remove_file(&path);
@@ -1281,16 +1279,20 @@ mod tests {
     /// Runs `git` in `repo` with no system or global config and a fixed
     /// identity. Its stdout.
     fn git(repo: &Path, args: &[&str]) -> String {
-        let mut cmd = typed_git::git();
-        cmd.dir(repo)
-            .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "T")
-            .env("GIT_AUTHOR_EMAIL", "t@t.invalid")
-            .env("GIT_COMMITTER_NAME", "T")
-            .env("GIT_COMMITTER_EMAIL", "t@t.invalid");
-        cmd.run().unwrap()
+        Git::new(repo)
+            .with_envs([
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_AUTHOR_NAME", "T"),
+                ("GIT_AUTHOR_EMAIL", "t@t.invalid"),
+                ("GIT_COMMITTER_NAME", "T"),
+                ("GIT_COMMITTER_EMAIL", "t@t.invalid"),
+            ])
+            .raw_checked(args)
+            .unwrap()
+            .stdout_lossy()
+            .trim()
+            .to_owned()
     }
 
     fn write(path: &Path, text: &str) {
