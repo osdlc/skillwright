@@ -1,0 +1,289 @@
+{
+  "_about": "Shared vectors for the field derivations. tradecraft-core and agent-adapt (Rust) and @osdlc/skillwright-fields (TypeScript) are each tested against this file; a change here must keep all of them passing. Arguments are given as stored: names, values and defaults already trimmed, null keys omitted.",
+  "slugify": [
+    {
+      "input": "My Skill!",
+      "expected": "my-skill"
+    },
+    {
+      "input": "changelog helper",
+      "expected": "changelog-helper"
+    },
+    {
+      "input": "no--doubles",
+      "expected": "no-doubles"
+    },
+    {
+      "input": "-lead",
+      "expected": "lead"
+    },
+    {
+      "input": "trail-",
+      "expected": "trail"
+    },
+    {
+      "input": "Workflow Checklist",
+      "expected": "workflow-checklist"
+    },
+    {
+      "input": "already-a-slug",
+      "expected": "already-a-slug"
+    },
+    {
+      "input": "MiXeD 123 Case",
+      "expected": "mixed-123-case"
+    },
+    {
+      "input": "snake_case_name",
+      "expected": "snake-case-name"
+    },
+    {
+      "input": "  spaced  out  ",
+      "expected": "spaced-out"
+    },
+    {
+      "input": "!!!",
+      "expected": ""
+    },
+    {
+      "input": "",
+      "expected": ""
+    },
+    {
+      "input": "日本語",
+      "expected": ""
+    },
+    {
+      "input": "café au lait",
+      "expected": "caf-au-lait"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "v1.2.3",
+      "expected": "v1-2-3"
+    }
+  ],
+  "arguments": [
+    {
+      "case": "an empty list",
+      "arguments": [],
+      "valid": true
+    },
+    {
+      "case": "one required slug",
+      "arguments": [
+        {
+          "name": "pr-number",
+          "required": true
+        }
+      ],
+      "valid": true
+    },
+    {
+      "case": "a name with a space",
+      "arguments": [
+        {
+          "name": "PR Number"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "an underscore name",
+      "arguments": [
+        {
+          "name": "pr_number"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "a leading hyphen",
+      "arguments": [
+        {
+          "name": "-lead"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "a trailing hyphen",
+      "arguments": [
+        {
+          "name": "trail-"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "a doubled hyphen",
+      "arguments": [
+        {
+          "name": "a--b"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "an empty name",
+      "arguments": [
+        {
+          "name": ""
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "an empty values list",
+      "arguments": [
+        {
+          "name": "format",
+          "values": []
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "a default inside values",
+      "arguments": [
+        {
+          "name": "format",
+          "values": ["md", "json"],
+          "default": "md"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "case": "a default outside values",
+      "arguments": [
+        {
+          "name": "format",
+          "values": ["md", "json"],
+          "default": "xml"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "a default with no values",
+      "arguments": [
+        {
+          "name": "format",
+          "default": "md"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "case": "duplicate names",
+      "arguments": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "a"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "case": "distinct names",
+      "arguments": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "b"
+        }
+      ],
+      "valid": true
+    }
+  ],
+  "hint": [
+    {
+      "case": "empty list",
+      "arguments": [],
+      "expected": null
+    },
+    {
+      "case": "required",
+      "arguments": [
+        {
+          "name": "pr",
+          "required": true
+        }
+      ],
+      "expected": "<pr>"
+    },
+    {
+      "case": "optional",
+      "arguments": [
+        {
+          "name": "pr"
+        }
+      ],
+      "expected": "[pr]"
+    },
+    {
+      "case": "enum",
+      "arguments": [
+        {
+          "name": "format",
+          "values": ["md", "json"]
+        }
+      ],
+      "expected": "[format: md|json]"
+    },
+    {
+      "case": "enum and default",
+      "arguments": [
+        {
+          "name": "format",
+          "values": ["md", "json"],
+          "default": "md"
+        }
+      ],
+      "expected": "[format: md|json=md]"
+    },
+    {
+      "case": "required enum",
+      "arguments": [
+        {
+          "name": "format",
+          "required": true,
+          "values": ["md", "json"]
+        }
+      ],
+      "expected": "<format: md|json>"
+    },
+    {
+      "case": "default without enum",
+      "arguments": [
+        {
+          "name": "n",
+          "default": "3"
+        }
+      ],
+      "expected": "[n=3]"
+    },
+    {
+      "case": "several in order",
+      "arguments": [
+        {
+          "name": "pr-number",
+          "required": true
+        },
+        {
+          "name": "format",
+          "values": ["markdown", "json"],
+          "default": "markdown"
+        }
+      ],
+      "expected": "<pr-number> [format: markdown|json=markdown]"
+    }
+  ]
+}
