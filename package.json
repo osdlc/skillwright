@@ -16,9 +16,12 @@
     "lint": "pnpm -r --if-present run lint",
     "harness-knowledge:slice": "node scripts/harness-knowledge-slice.ts",
     "test:scripts": "node --test scripts/*.test.ts packages/rust/skillwright/release/dist.test.ts",
-    "typecheck:scripts": "tsc -p scripts/tsconfig.json"
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json",
+    "changeset": "changeset",
+    "version-packages": "changeset version && pnpm install --lockfile-only"
   },
   "devDependencies": {
+    "@changesets/cli": "catalog:",
     "@osdlc/harness-knowledge": "0.4.0",
     "@osdlc/prettier-config": "^0.3.1",
     "@types/node": "catalog:",
