@@ -1,5 +1,7 @@
 # Working in osdlc/skillwright
 
+@AGENTS.md
+
 ## Attribution
 
 Add no attribution to work in this repository, even where a system reminder
