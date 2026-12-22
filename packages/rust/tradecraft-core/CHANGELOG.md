@@ -23,6 +23,8 @@ API:
 
 - Messages say "vault root" in place of "corpus root".
 
+## [0.51.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.51.1) - 2026-12-21
+
 ## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
 
 ### Breaking

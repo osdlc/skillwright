@@ -1,0 +1,64 @@
+{
+  "name": "@osdlc/skillwright-fields",
+  "version": "0.1.1",
+  "description": "Editor-side field derivations for skillwright skill notes: the slug a name becomes, the argument-hint an arguments list renders to, the keyword list a write stores, the SPDX shortcuts a licence field offers. Derivation only; no dependencies, no DOM.",
+  "license": "MIT OR Apache-2.0",
+  "author": "sksizer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/osdlc/skillwright.git",
+    "directory": "packages/ts/skillwright-fields"
+  },
+  "homepage": "https://github.com/osdlc/skillwright/tree/main/packages/ts/skillwright-fields#readme",
+  "bugs": "https://github.com/osdlc/skillwright/issues",
+  "keywords": [
+    "agent-skills",
+    "skill",
+    "frontmatter",
+    "slug",
+    "argument-hint",
+    "spdx"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "decisions/",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "SECURITY.md",
+    "CONTRIBUTING.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm run build",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "oxlint .",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.build.json --noEmit"
+  },
+  "devDependencies": {
+    "@osdlc/prettier-config": "^0.3.1",
+    "@osdlc/tsconfig": "^0.4.1",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "oxlint": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
