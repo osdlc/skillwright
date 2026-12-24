@@ -607,6 +607,13 @@ export interface Plugin {
   references: string[];
 
   /**
+   * The paths, from the plugin root, of the files of the marketplace's
+   * `shared/` it uses. A file only a command or a hook uses ships only for
+   * the harnesses that carry it.
+   */
+  shared: string[];
+
+  /**
    * The harnesses that name this plugin's skills without the plugin
    * prefix their default adds.
    */

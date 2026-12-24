@@ -17,12 +17,13 @@ A vault has one fixed layout. Where a note sits decides what it is:
 ├── dist/                           build output, one folder per marketplace
 └── marketplaces/<m>/
     ├── <m>.md                      the marketplace
+    ├── shared/                     files several plugins use: references/, scripts/, assets/
     └── plugins/<p>/
         ├── <p>.md                  the plugin
         ├── CHANGELOG.md            optional, copied into each pack
-        ├── references/             shared docs
-        ├── scripts/                shared code
-        ├── assets/                 shared output files, such as templates
+        ├── references/             docs the plugin's components share
+        ├── scripts/                code they share
+        ├── assets/                 output files they share, such as templates
         ├── skills/<s>/<s>.md       a skill, with optional references/, scripts/, assets/
         ├── agents/<a>/<a>.md       an agent (no pack ships agents yet)
         ├── commands/<c>/<c>.md     a command (Claude Code only)
@@ -84,9 +85,12 @@ The syntax decides what a token is. Each form, as you write it in a note:
 - A plain `[[setup]]` to another skill is a file link to its `SKILL.md`, and warns: did you mean
   to call it? Use the `/` form to run a skill.
 - A name-only link looks first in the linking skill's own folder, then in the plugin's shared
-  `references/`, `scripts/` and `assets/` and its components. It never leaves the plugin. Two
-  matches in one step are an error; write a path, such as `[[../setup/references/notes.md]]`.
-- A link or embed to a missing file, into a never-ship folder, or outside the plugin is an error.
+  `references/`, `scripts/` and `assets/` and its components, then in the marketplace's `shared/`.
+  Two matches in one step are an error; write a path, such as `[[../setup/references/notes.md]]`.
+- To use one file in several plugins, put it in `marketplaces/<m>/shared/references/` (or
+  `scripts/`, `assets/`) and link or embed it by name from each. The build copies it into each
+  pack that uses it. A shared file may use other shared files, never a plugin's.
+- A link or embed to a missing file, into a never-ship folder, or into another plugin is an error.
   An external link (`https://…`) ships as written and is not checked.
 - Code is literal. Nothing in code (a code span, a fenced or indented block, a `<pre>` block, math
   or an autolink) is a call, link or embed, so write calls in prose. A call in code ships exactly

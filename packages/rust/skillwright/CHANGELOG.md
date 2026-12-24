@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Plugins of one marketplace can embed and link the same file: put it in `marketplaces/<m>/shared/`, and `build` copies it into each pack that uses it. `bump --changed-since` bumps every plugin that uses a changed shared file. ([#156](https://github.com/osdlc/skillwright/issues/156))
+
 ### Breaking
 
 API:

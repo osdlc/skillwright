@@ -30,6 +30,7 @@ marketplace, plugin and component is a folder with a note of the same name:
 ├── skillwright.md
 └── marketplaces/<m>/
     ├── <m>.md
+    ├── shared/                  files several plugins use
     └── plugins/<p>/
         ├── <p>.md
         └── skills/<s>/<s>.md   (also agents/, commands/)

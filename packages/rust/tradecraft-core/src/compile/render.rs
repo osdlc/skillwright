@@ -1,7 +1,7 @@
 //! The `Renderer`: one compile's state, and the pass that replaces each
 //! token of a body with an embed's text or a mark.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::fence::{IMAGE_EXTENSIONS, Line, fenced_block};
@@ -30,7 +30,8 @@ pub(super) struct Renderer<'a> {
     pub(super) entry_path: PathBuf,
     pub(super) skill_name: &'a str,
     pub(super) layout: &'a Layout,
-    /// The entry's marketplace and plugin: a link resolves inside them.
+    /// The entry's marketplace and the plugin compiled for: a link resolves
+    /// inside them, or in the marketplace's `shared/`.
     pub(super) market: String,
     pub(super) plugin: Option<String>,
     /// Where the entry lands in a pack laid out as Claude Code's:
@@ -46,6 +47,8 @@ pub(super) struct Renderer<'a> {
     pub(super) markdown_resources: BTreeMap<PathBuf, String>,
     /// Source path → output path, for files copied verbatim.
     pub(super) binary_resources: BTreeMap<PathBuf, String>,
+    /// The marketplace's shared files used so far, by source path.
+    pub(super) shared: BTreeSet<PathBuf>,
     /// What the marks written so far stand for.
     pub(super) record: Recorded,
     /// What the compile warned about so far.
@@ -86,20 +89,21 @@ impl<'a> Renderer<'a> {
             Place::Shared { path, .. } => (path.clone(), None),
             _ => (entry.rel.clone(), None),
         };
-        let (market, plugin) = (entry.marketplace.clone(), entry.plugin.clone());
+        let market = entry.marketplace.clone();
         Ok(Renderer {
             vfs,
             entry_path,
             skill_name: source.skill_name,
             layout,
             market,
-            plugin,
+            plugin: source.plugin.map(str::to_owned),
             entry_pack,
             skill_base,
             call_context: source.calls,
             literal_calls: Vec::new(),
             markdown_resources: BTreeMap::new(),
             binary_resources: BTreeMap::new(),
+            shared: BTreeSet::new(),
             record: Recorded::default(),
             warnings: Vec::new(),
         })
@@ -439,6 +443,14 @@ impl<'a> Renderer<'a> {
                 "section 4 rule 21",
             ));
         }
+        let layout = self.layout;
+        let shared = self
+            .plugin
+            .as_deref()
+            .and_then(|plugin| layout.shared_at(&self.market, plugin, &token.target));
+        if let Some(file) = shared {
+            self.shared.insert(file.path.clone());
+        }
         let site = PluginRootPath {
             path: token.target.clone(),
             from: self.pack_path_of(output_path),
@@ -671,12 +683,23 @@ impl<'a> Renderer<'a> {
     /// A link to nothing (section 4 rule 11), or an embed of nothing
     /// (section 5 rule 3).
     pub(super) fn missing(&self, from_file: &Path, written: &str) -> CoreError {
+        self.missing_with(from_file, written, "")
+    }
+
+    /// [`Self::missing`], with `hint` after what is wrong.
+    pub(super) fn missing_with(&self, from_file: &Path, written: &str, hint: &str) -> CoreError {
         let (what, rule) = if written.starts_with("![[") {
             ("embeds nothing", "section 5 rule 3")
         } else {
             ("links to nothing", "section 4 rule 11")
         };
-        self.link_error(refusal::LINK_UNRESOLVED, from_file, written, what, rule)
+        self.link_error(
+            refusal::LINK_UNRESOLVED,
+            from_file,
+            written,
+            format!("{what}{hint}"),
+            rule,
+        )
     }
 
     /// A link error naming the linking file, the link as written and the

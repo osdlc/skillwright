@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `marketplaces/<m>/shared/` holds files several plugins use, in `references/`, `scripts/` and `assets/`. A component, a plugin's own reference or a hook links, embeds or names one as if it were the plugin's own, and each pack that uses it gets a copy. `model::Plugin::shared` lists them as `model::SharedFile`, `model::Resolved::shared` holds the ones a component uses, and `LayoutFile::is_marketplace_shared`, `SharedDir::as_str` and `layout::SHARED_DIR` are added. ([#156](https://github.com/osdlc/skillwright/issues/156))
+
+### Fixed
+
+- A call in a plugin's shared `references/` follows `naming: bare`. It was written with the plugin prefix, which names no skill there.
+
 ### Breaking
 
 API:
@@ -42,6 +50,7 @@ API:
 
 ### Changed
 
+- A link, embed or name that only another plugin's `references/`, `scripts/` or `assets/` holds is refused with an error that names the file and says to move it to `shared/`.
 - Messages say "vault root" in place of "corpus root".
 - A name that is not a harness is refused one way, in a request and in `build.harnesses`: `` `<name>` is not a harness. The harnesses are `claude`, `codex`, `cursor` and `pi` ``, with `unknown-harness` on a request. Of several unknown names, the first is named.
 - `UnitStatus` is `Same` or `Differs` in place of `Ok`, `Drift`, `Written` and `Unchanged`. A report's `mode` gives the verb: a check reads `same` as ok and `differs` as drift, a build reads them as unchanged and written.

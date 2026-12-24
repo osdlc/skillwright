@@ -32,8 +32,8 @@ use crate::error::CoreError;
 use crate::frontmatter::EntityKind;
 use crate::model::config::MarketplaceConfig;
 use crate::model::{
-    Body, Call, Component, Marketplace, Plugin, PluginRootPath, ResolvedRef, ResourceContent,
-    Segment,
+    Body, Call, Component, Marketplace, Plugin, PluginRootPath, ResolvedRef, Resource,
+    ResourceContent, Segment,
 };
 use crate::projection::{project_command, project_plugin_hooks, project_skill};
 use crate::refusal;
@@ -170,11 +170,21 @@ impl Translator {
         }
     }
 
+    /// The marketplace's shared files this harness's pack of `plugin` ships.
+    fn shared(self, plugin: &Plugin) -> impl Iterator<Item = &Resource> {
+        plugin
+            .shared
+            .iter()
+            .filter(move |shared| shared.harnesses.contains(&self.0))
+            .map(|shared| &shared.file)
+    }
+
     /// Every file this harness's pack of `plugin` ships, at its path in a
     /// pack laid out as Claude Code's.
     fn shipped(self, plugin: &Plugin) -> BTreeSet<String> {
         let mut out: BTreeSet<String> = plugin.assets.iter().map(|a| a.dest.clone()).collect();
         out.extend(plugin.references.iter().map(|r| r.path.clone()));
+        out.extend(self.shared(plugin).map(|r| r.path.clone()));
         for skill in plugin.skills.iter().filter(|c| self.admits(c)) {
             let base = format!("skills/{}", skill.name());
             out.insert(format!("{base}/SKILL.md"));
@@ -329,9 +339,9 @@ impl Translator {
     }
 
     /// One plugin's pack into `tree` under `base`: its skills, its commands
-    /// where the pack has a place for one, its hooks, its assets and its
-    /// manifest. Returns the carried skills' names, or `None` when this
-    /// harness carries nothing of the plugin — a plugin whose every member's
+    /// where the pack has a place for one, its hooks, its assets, the
+    /// marketplace's shared files it uses and its manifest. Returns the
+    /// carried skills' names, or `None` when this harness carries nothing of the plugin — a plugin whose every member's
     /// kind this pack has no place for is absent entirely: no directory, no
     /// manifest, no listing. A plugin with no member is carried, as its
     /// manifest alone, by every harness built.
@@ -357,7 +367,7 @@ impl Translator {
         for command in &commands {
             self.write_pack_command(plugin, command, base, tree)?;
         }
-        for reference in &plugin.references {
+        for reference in plugin.references.iter().chain(self.shared(plugin)) {
             let bytes = match &reference.content {
                 ResourceContent::Body { body } => self.render_body(plugin, body)?.into_bytes(),
                 ResourceContent::Bytes { bytes } => bytes.clone(),

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::cascade::Cascade;
+use super::shared::{PackNotes, marketplace_shared};
 use super::{
     Asset, Body, Component, Extensions, HooksFile, Marketplace, Plugin, Resolved, Resource,
     ResourceContent, Segment, SkillId, pack_kind, segments,
@@ -105,7 +106,8 @@ pub(crate) fn built_harnesses(
 ///   marketplace.
 /// * `refused: missing-description` — a component with no `description`.
 /// * `refused: empty-marketplace` — the marketplace holds no plugin.
-/// * `refused: path-collision` — two components of one name in one plugin.
+/// * `refused: path-collision` — two components of one name in one plugin, or a
+///   marketplace-shared file that lands on the plugin's own.
 /// * What [`crate::hooks_file::parse_hooks_file`] refuses in a plugin's
 ///   `hooks/hooks.json`.
 /// * `refused: malformed` — a container block key holding the wrong
@@ -317,14 +319,14 @@ fn members(
     })
 }
 
-/// Pass 2 over every member some harness in `roots` carries, and each
-/// plugin's shared references. Returns what the compiles warned about, in
-/// the order they met it.
+/// Pass 2 over every member some harness in `roots` carries, each plugin's
+/// shared references, and the marketplace's shared files it uses. Returns
+/// what the compiles warned about, in the order they met it.
 ///
 /// # Errors
 ///
-/// What [`read_vault_note`], [`resolve_body`] and [`shared_references`]
-/// refuse.
+/// What [`read_vault_note`], [`resolve_body`], [`shared_references`] and
+/// [`marketplace_shared`] refuse.
 fn resolve_members(
     vfs: &dyn Vfs,
     layout: &Layout,
@@ -349,8 +351,16 @@ fn resolve_members(
             let resolved = resolve_body(vfs, layout, found, note, calls, &mut warnings)?;
             component.resolved = Some(resolved);
         }
-        plugin.references =
-            shared_references(vfs, layout, market, &plugin_name, calls, &mut warnings)?;
+        let pack = PackNotes {
+            vfs,
+            layout,
+            market,
+            plugin: &plugin_name,
+            calls,
+        };
+        let (references, used) = shared_references(&pack, &mut warnings)?;
+        plugin.references = references;
+        plugin.shared = marketplace_shared(&pack, plugin, used, &mut warnings)?;
     }
     Ok(warnings)
 }
@@ -389,6 +399,7 @@ pub fn resolve_body(
         &CompileSource {
             layout,
             entry_path: &component.entry_path,
+            plugin: component.position.plugin(),
             skill_name: component.position.name(),
             calls,
         },
@@ -423,6 +434,7 @@ pub fn resolve_body(
         content,
         body,
         resources,
+        shared: compiled.shared,
     })
 }
 
@@ -474,12 +486,15 @@ fn hand_written_forms(
 
 /// A resolved component's body and each resource's.
 fn bodies_of(resolved: &mut Resolved) -> impl Iterator<Item = &mut Body> {
-    std::iter::once(&mut resolved.body).chain(resolved.resources.iter_mut().filter_map(
-        |resource| match &mut resource.content {
-            ResourceContent::Body { body } => Some(body),
-            ResourceContent::Bytes { .. } => None,
-        },
-    ))
+    std::iter::once(&mut resolved.body).chain(resolved.resources.iter_mut().filter_map(body_of))
+}
+
+/// A compiled resource's body, `None` for one copied byte for byte.
+fn body_of(resource: &mut Resource) -> Option<&mut Body> {
+    match &mut resource.content {
+        ResourceContent::Body { body } => Some(body),
+        ResourceContent::Bytes { .. } => None,
+    }
 }
 
 /// Marks each plugin whose `<harness>: {naming: bare}` names its skills bare
@@ -512,15 +527,21 @@ fn apply_naming(
             plugin.bare_on.clone_from(bare);
         }
         let members = plugin.skills.iter_mut().chain(&mut plugin.commands);
-        for resolved in members.filter_map(|member| member.resolved.as_mut()) {
-            for body in bodies_of(resolved) {
-                for segment in &mut body.segments {
-                    if let Segment::Call { call } = segment
-                        && let Some(bare) = bare_on.get(&call.skill.plugin)
-                    {
-                        call.bare_on.clone_from(bare);
-                    }
-                }
+        let bodies = members
+            .filter_map(|member| member.resolved.as_mut())
+            .flat_map(bodies_of)
+            .chain(plugin.references.iter_mut().filter_map(body_of))
+            .chain(
+                plugin
+                    .shared
+                    .iter_mut()
+                    .filter_map(|s| body_of(&mut s.file)),
+            );
+        for segment in bodies.flat_map(|body| &mut body.segments) {
+            if let Segment::Call { call } = segment
+                && let Some(bare) = bare_on.get(&call.skill.plugin)
+            {
+                call.bare_on.clone_from(bare);
             }
         }
     }
@@ -736,8 +757,9 @@ fn pack_files(
     Ok(())
 }
 
-/// Whether `place` is Markdown in a plugin's shared `references/`.
-fn shared_markdown(place: &Place) -> bool {
+/// Whether `place` is Markdown in the shared `references/` of a plugin or of
+/// the marketplace.
+pub(super) fn shared_markdown(place: &Place) -> bool {
     matches!(
         place,
         Place::Shared {
@@ -748,52 +770,33 @@ fn shared_markdown(place: &Place) -> bool {
     )
 }
 
-/// The Markdown in plugin `plugin`'s shared `references/`, each compiled
-/// as a file with no component: its links start at step 2 and are written
-/// from where it lands, at the pack root (spec section 4 rule 3). What the
-/// compiles warned about is appended to `warnings`.
+/// The Markdown in the plugin's shared `references/`, each compiled as a file
+/// with no component: its links start at step 2 and are written from where it
+/// lands, at the pack root (spec section 4 rule 3). Also returns the
+/// marketplace's shared files they use. What the compiles warned about is
+/// appended to `warnings`.
 ///
 /// # Errors
 ///
 /// What [`crate::compile::compile_note`] refuses.
 fn shared_references(
-    vfs: &dyn Vfs,
-    layout: &Layout,
-    market: &str,
-    plugin: &str,
-    calls: &CallContext<'_>,
+    pack: &PackNotes<'_>,
     warnings: &mut Vec<DiscoveryWarning>,
-) -> Result<Vec<Resource>, CoreError> {
+) -> Result<(Vec<Resource>, BTreeSet<PathBuf>), CoreError> {
     let mut out = Vec::new();
-    for file in layout.files_of(market) {
-        let (Place::Shared { path, .. }, Some(owner)) = (&file.place, file.plugin.as_deref())
-        else {
+    let mut used = BTreeSet::new();
+    for file in pack.layout.files_of(pack.market) {
+        let Place::Shared { path, .. } = &file.place else {
             continue;
         };
-        if owner != plugin || !shared_markdown(&file.place) {
+        if file.plugin.as_deref() != Some(pack.plugin) || !shared_markdown(&file.place) {
             continue;
         }
-        let raw = crate::note::read_utf8(vfs, &file.path)?;
-        // Its frontmatter ships as written; only the body is compiled.
-        let split = frontmatter_lossless::split(&raw);
-        let source = CompileSource {
-            layout,
-            entry_path: &file.path,
-            skill_name: path,
-            calls,
-        };
-        let compiled = compile_note(vfs, &source, split.body)?;
-        warnings.extend(compiled.warnings);
-        let text = frontmatter_lossless::compose(split.yaml, &compiled.body, split.shape);
-        out.push(Resource {
-            path: path.clone(),
-            content: ResourceContent::Body {
-                body: segments(&text, &compiled.recorded),
-            },
-            executable: vfs.is_executable(&file.path),
-        });
+        let (resource, uses) = pack.compile(&file.path, path, warnings)?;
+        out.push(resource);
+        used.extend(uses);
     }
-    Ok(out)
+    Ok((out, used))
 }
 
 /// A warning for each plugin whose `CHANGELOG.md` has no heading naming the

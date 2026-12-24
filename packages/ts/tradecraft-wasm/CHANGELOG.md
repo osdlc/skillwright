@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `loadMarketplace`'s `Plugin` has `shared`: the paths of the files of the marketplace's `shared/` it uses. ([#156](https://github.com/osdlc/skillwright/issues/156))
+
 ### Breaking
 
 - The core behind this package is skillwright v2: one fixed vault layout, built into `<root>/dist/<m>/`. skillwright's changelog lists the vault and build rules that changed.

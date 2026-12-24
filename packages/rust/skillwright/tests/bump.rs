@@ -566,6 +566,23 @@ fn changed_since_a_built_folder_bumps_only_the_plugin_that_changed() {
 }
 
 #[test]
+fn a_changed_shared_file_bumps_only_the_plugins_that_use_it() {
+    let dir = project("");
+    let root = dir.path();
+    let shared = root.join("marketplaces/acme/shared/references/rule.md");
+    write(&shared, "First rule.\n");
+    write_skill(root, "widget", "![[rule]]");
+    let built = run(&["build", "--yes"], root);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    write(&shared, "Second rule.\n");
+
+    let result = run(&["bump", "--changed-since", BUILT, "--yes"], root);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let versions = ["widget", "gadget"].map(|p| plugin_note(root, p).contains("version: 1.0.0"));
+    assert_eq!(versions, [false, true], "{}", result.stdout);
+}
+
+#[test]
 fn each_skip_names_its_own_cause() {
     let dir = project("");
     let root = dir.path();

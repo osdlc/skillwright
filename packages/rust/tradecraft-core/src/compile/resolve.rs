@@ -1,5 +1,6 @@
 //! Where a link resolves (spec section 4): a name or a path, in the scope of
-//! the linking file's plugin, and where the file it reaches lands in a pack.
+//! the linking file's plugin and the marketplace's `shared/`, and where the
+//! file it reaches lands in a pack.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,9 @@ use super::render::Renderer;
 use super::scan::WikiToken;
 use crate::error::CoreError;
 use crate::frontmatter::EntityKind;
-use crate::layout::{LayoutFile, MARKETPLACES_DIR, PLUGINS_DIR, Place, Unreachable, reach};
+use crate::layout::{
+    LayoutFile, MARKETPLACES_DIR, PLUGINS_DIR, Place, SHARED_DIR, Unreachable, reach,
+};
 use crate::model::LinkedComponent;
 use crate::refusal;
 use crate::vfs::normalize;
@@ -34,7 +37,7 @@ pub(super) struct PackTarget {
 impl Renderer<'_> {
     /// A wikilink's file, and where it lands. `[[#Heading]]` is the file it
     /// is in; a target with a `/` is a path from the linking file; a name is
-    /// looked up in the two steps of section 4 rule 3.
+    /// looked up in the three steps of section 4 rule 3.
     pub(super) fn resolve_wiki(
         &mut self,
         token: &WikiToken<'_>,
@@ -102,9 +105,10 @@ impl Renderer<'_> {
     }
 
     /// A name-only link: the linking file's component folder at any depth,
-    /// then the plugin's shared folders and its components by name. Case is
-    /// ignored, with a warning when it differs; a name with no extension may
-    /// leave out `.md` (section 4 rule 3).
+    /// then the plugin's shared folders and its components by name, then the
+    /// marketplace's `shared/`. Case is ignored, with a warning when it
+    /// differs; a name with no extension may leave out `.md` (section 4 rule
+    /// 3).
     fn resolve_name(
         &mut self,
         from_file: &Path,
@@ -133,7 +137,9 @@ impl Renderer<'_> {
         self.warn(self.relative_or_verbatim(from_file), "link-case", detail);
     }
 
-    /// The file a name-only link names, by the two steps of rule 3.
+    /// The file a name-only link names, by the three steps of rule 3. A file
+    /// in the marketplace's `shared/` starts at the third: it may not depend
+    /// on which plugin uses it.
     fn find_name(&self, from_file: &Path, name: &str, written: &str) -> Result<PathBuf, CoreError> {
         let wanted = name.to_lowercase();
         let wanted_md = (!names_extension(name)).then(|| format!("{wanted}.md"));
@@ -143,34 +149,60 @@ impl Renderer<'_> {
                 .map(|found| found.to_string_lossy().to_lowercase())
                 .is_some_and(|found| found == wanted || wanted_md.as_ref() == Some(&found))
         };
+        let from_shared = self.in_shared(from_file);
         let folder = self.component_folder(from_file);
-        let never_ship = |file: &LayoutFile| matches!(file.place, Place::NeverShip { .. });
         if let Some(folder) = &folder {
-            let hits: Vec<&LayoutFile> = self
-                .layout
-                .files_of(&self.market)
-                .filter(|file| file.path.starts_with(folder) && !never_ship(file) && named(file))
-                .collect();
+            let hits = self.files_where(|file| {
+                file.path.starts_with(folder)
+                    && !matches!(file.place, Place::NeverShip { .. })
+                    && named(file)
+            });
             if let Some(found) = self.one_match(&hits, from_file, written)? {
                 return Ok(found);
             }
         }
-        let hits: Vec<&LayoutFile> = self
-            .layout
-            .files_of(&self.market)
-            .filter(|file| file.plugin == self.plugin)
-            .filter(|file| match &file.place {
-                Place::Shared { skill: None, .. } => named(file),
-                Place::ComponentNote { name: found, .. } => found.eq_ignore_ascii_case(name),
-                _ => false,
-            })
-            .collect();
+        if !from_shared {
+            let hits = self.files_where(|file| {
+                file.plugin == self.plugin
+                    && match &file.place {
+                        Place::Shared { skill: None, .. } => named(file),
+                        Place::ComponentNote { name: found, .. } => {
+                            found.eq_ignore_ascii_case(name)
+                        }
+                        _ => false,
+                    }
+            });
+            if let Some(found) = self.one_match(&hits, from_file, written)? {
+                return Ok(found);
+            }
+        }
+        let hits = self.files_where(|file| file.is_marketplace_shared() && named(file));
         if let Some(found) = self.one_match(&hits, from_file, written)? {
             return Ok(found);
         }
-        // Neither step searches a never-ship folder. A name only the
-        // component's or the plugin's own such folder holds returns that
-        // file, which rule 10 then refuses.
+        if from_shared {
+            return Err(self.missing(from_file, written));
+        }
+        self.never_ship_match(folder.as_deref(), named)
+            .ok_or_else(|| self.missing_name(from_file, written, named))
+    }
+
+    /// The marketplace's files that `keep` keeps, in walk order.
+    fn files_where(&self, keep: impl Fn(&LayoutFile) -> bool) -> Vec<&LayoutFile> {
+        self.layout
+            .files_of(&self.market)
+            .filter(|file| keep(file))
+            .collect()
+    }
+
+    /// The `named` file in a never-ship folder of the component at `folder`
+    /// or of the plugin. No step of rule 3 searches those folders, so a name
+    /// only they hold gets this file, which rule 10 then refuses.
+    fn never_ship_match(
+        &self,
+        folder: Option<&Path>,
+        named: impl Fn(&LayoutFile) -> bool,
+    ) -> Option<PathBuf> {
         let plugin_rel = format!(
             "{MARKETPLACES_DIR}/{}/{PLUGINS_DIR}/{}",
             self.market,
@@ -181,15 +213,42 @@ impl Renderer<'_> {
             .filter(|file| file.plugin == self.plugin && named(file))
             .find(|file| match &file.place {
                 Place::NeverShip { folder: dir } => {
-                    folder
-                        .as_ref()
-                        .is_some_and(|folder| file.path.starts_with(folder))
+                    folder.is_some_and(|folder| file.path.starts_with(folder))
                         || Path::new(dir).parent() == Some(Path::new(&plugin_rel))
                 }
                 _ => false,
             })
             .map(|file| file.path.clone())
-            .ok_or_else(|| self.missing(from_file, written))
+    }
+
+    /// [`Self::missing`] for a name, which also says so when another plugin's
+    /// own shared folders hold a file of that name.
+    fn missing_name(
+        &self,
+        from_file: &Path,
+        written: &str,
+        named: impl Fn(&LayoutFile) -> bool,
+    ) -> CoreError {
+        let elsewhere = self.layout.files_of(&self.market).find_map(|file| {
+            let Place::Shared {
+                skill: None, dir, ..
+            } = &file.place
+            else {
+                return None;
+            };
+            named(file).then_some((file, dir))
+        });
+        let Some((file, dir)) = elsewhere else {
+            return self.missing(from_file, written);
+        };
+        let hint = format!(
+            "; {} is in another plugin. To use it from several plugins, move it to \
+             `{MARKETPLACES_DIR}/{}/{SHARED_DIR}/{}/`",
+            file.rel,
+            self.market,
+            dir.as_str()
+        );
+        self.missing_with(from_file, written, &hint)
     }
 
     /// The one file of `hits`, `None` for none, or the error naming each.
@@ -215,6 +274,13 @@ impl Renderer<'_> {
         }
     }
 
+    /// Whether `file` sits in the marketplace's `shared/`.
+    fn in_shared(&self, file: &Path) -> bool {
+        self.layout
+            .file(file)
+            .is_some_and(LayoutFile::is_marketplace_shared)
+    }
+
     /// The folder of the component `file` belongs to, if any: a component
     /// note's folder, or the skill folder holding one of its files.
     pub(super) fn component_folder(&self, file: &Path) -> Option<PathBuf> {
@@ -238,20 +304,29 @@ impl Renderer<'_> {
     }
 
     /// Where the file `to`, linked from `from_file`, lands: it must be in the
-    /// linking file's plugin, in a folder that ships, and a file a link may
-    /// reach (section 4, scope of a link).
+    /// linking file's plugin or the marketplace's `shared/`, in a folder that
+    /// ships, and a file a link may reach (section 4, scope of a link). A
+    /// marketplace-shared file is recorded as used.
     pub(super) fn pack_target(
-        &self,
+        &mut self,
         from_file: &Path,
         to: &Path,
         written: &str,
     ) -> Result<PackTarget, CoreError> {
-        let Some(file) = self.layout.file(to) else {
+        let layout = self.layout;
+        let Some(file) = layout.file(to) else {
             return Err(self.missing(from_file, written));
         };
         // The layout has refused a symlink whose real path this would refuse.
-        if let Some(why) = reach(&self.market, self.plugin.as_deref(), file) {
+        let plugin = self
+            .plugin
+            .as_deref()
+            .filter(|_| !self.in_shared(from_file));
+        if let Some(why) = reach(&self.market, plugin, file) {
             return Err(why.refuse(&self.relative_or_verbatim(from_file), written));
+        }
+        if file.is_marketplace_shared() {
+            self.shared.insert(file.path.clone());
         }
         let component = |kind: EntityKind, name: &str| {
             Some(LinkedComponent {

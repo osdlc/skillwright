@@ -41,9 +41,10 @@
 pub mod cascade;
 pub(crate) mod config;
 pub mod load;
+mod shared;
 pub mod vault;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -95,6 +96,8 @@ pub struct Plugin {
     /// The Markdown in its shared `references/`, compiled, each at its path
     /// from the pack root.
     pub references: Vec<Resource>,
+    /// The files of the marketplace's `shared/` it uses, in path order.
+    pub shared: Vec<SharedFile>,
     /// The plugin's `hooks/hooks.json`, parsed.
     pub hooks_file: Option<HooksFile>,
     /// The harnesses that name this plugin's skills bare against their
@@ -160,6 +163,22 @@ pub struct Resolved {
     pub body: Body,
     /// Every file that travels with it, by output path.
     pub resources: Vec<Resource>,
+    /// The files of the marketplace's `shared/` its text links, embeds or
+    /// names by a plugin-root path, absolute.
+    pub shared: BTreeSet<PathBuf>,
+}
+
+/// A file of the marketplace's `shared/` that a plugin uses, compiled for that
+/// plugin's pack (spec section 3 rule 18).
+#[derive(Debug, Clone)]
+pub struct SharedFile {
+    /// The file, vault-relative.
+    pub source: String,
+    /// What ships, its path from the pack root.
+    pub file: Resource,
+    /// The harnesses whose pack of the plugin holds something that uses it,
+    /// directly or through another shared file. Only those packs ship it.
+    pub harnesses: BTreeSet<Harness>,
 }
 
 /// One file a component carries.

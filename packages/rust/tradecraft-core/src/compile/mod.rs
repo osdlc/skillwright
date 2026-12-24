@@ -107,7 +107,7 @@ mod resolve;
 mod scan;
 mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::discover::DiscoveryWarning;
@@ -128,6 +128,10 @@ pub(crate) struct CompileSource<'a> {
     pub layout: &'a Layout,
     /// The note whose body is being compiled. Its own output is `SKILL.md`.
     pub entry_path: &'a Path,
+    /// The plugin whose pack the output is for. A link resolves inside it.
+    /// Several plugins may compile one file of the marketplace's `shared/`,
+    /// each for its own pack.
+    pub plugin: Option<&'a str>,
     /// The skill's name, used only to say *which* skill a refusal is about.
     pub skill_name: &'a str,
     /// What `/[[x]]` calls may name.
@@ -231,6 +235,9 @@ pub(crate) struct CompiledNote {
     pub resources: Vec<(String, Vec<u8>, bool)>,
     /// What the marks in the body and the Markdown resources stand for.
     pub recorded: Recorded,
+    /// The files of the marketplace's `shared/` the output links, embeds or
+    /// names, absolute. The pack must ship each.
+    pub shared: BTreeSet<PathBuf>,
     /// What the compile warned about, in the order it met them.
     pub warnings: Vec<DiscoveryWarning>,
 }
@@ -278,6 +285,7 @@ pub(crate) fn compile_note(
             .map(|(path, (bytes, executable))| (path, bytes, executable))
             .collect(),
         recorded: renderer.record,
+        shared: renderer.shared,
         warnings: renderer.warnings,
     })
 }
@@ -361,6 +369,7 @@ mod tests {
         let source = CompileSource {
             layout: &layout,
             entry_path: entry,
+            plugin: Some("p"),
             skill_name: "demo",
             calls: &calls,
         };
@@ -539,6 +548,7 @@ mod tests {
         let compile_source = CompileSource {
             layout: &layout,
             entry_path: &entry,
+            plugin: Some("tools"),
             skill_name: "workflow-checklist",
             calls: &calls,
         };
@@ -591,6 +601,7 @@ mod tests {
             let compile_source = CompileSource {
                 layout: &layout,
                 entry_path: &entry,
+                plugin: Some("p"),
                 skill_name: "demo",
                 calls: &calls,
             };

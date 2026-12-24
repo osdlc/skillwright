@@ -45,6 +45,10 @@ pub struct WirePlugin {
     /// The paths of the Markdown files in its shared `references/`, from the
     /// plugin root.
     pub references: Vec<String>,
+    /// The paths, from the plugin root, of the files of the marketplace's
+    /// `shared/` it uses. A file only a command or a hook uses ships only for
+    /// the harnesses that carry it.
+    pub shared: Vec<String>,
     /// The harnesses that name this plugin's skills without the plugin
     /// prefix their default adds.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -105,6 +109,7 @@ impl WirePlugin {
             commands: components(&plugin.commands),
             assets: plugin.assets.clone(),
             references: plugin.references.iter().map(|r| r.path.clone()).collect(),
+            shared: plugin.shared.iter().map(|s| s.file.path.clone()).collect(),
             bare_on: plugin.bare_on.clone(),
         }
     }
