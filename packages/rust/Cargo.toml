@@ -39,6 +39,7 @@ js-sys = "0.3.103"
 quote = "1.0.40"
 # 1.0.220 is the first serde that pins its own serde_derive.
 serde = { version = "1.0.220", features = ["derive"] }
+# 1.0.127 is the floor markdown-contract 0.10 sets.
 serde_json = "1.0.127"
 # 0.9.13 is the floor markdown-contract 0.10 sets; 0.9.4 was the first
 # serde_yaml that rejects a duplicate mapping key.
@@ -56,11 +57,13 @@ wasm-bindgen = "=0.2.126"
 agent-adapt = "0.19.2"
 frontmatter-lossless = "1.1.2"
 markdown-contract = { version = "0.10.2", default-features = false }
+# 0.12.1 is the floor markdown-contract 0.10 sets.
 markdown-link = "0.12.1"
 path-guard = "0.3.3"
 typed-git = "0.25.0"
 vfs-seam = { version = "0.3.0", default-features = false }
 vfs-walk = "0.3.0"
+# 0.5.1 is the floor markdown-link 0.12.1 sets.
 yaml-splice = "0.5.1"
 
 # The member crate others depend on, also named by version so a published
