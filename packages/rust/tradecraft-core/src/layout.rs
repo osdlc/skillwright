@@ -412,16 +412,17 @@ impl Layout {
 
     /// The marketplace-shared file that `path`, a path in the pack of plugin
     /// `plugin`, names. `None` when the plugin has its own file there, which
-    /// comes first, or `shared/` has none.
+    /// comes first, or `shared/` has none. With no `plugin`, as for text in
+    /// `shared/` itself, only `shared/` is looked in.
     pub(crate) fn shared_at(
         &self,
         marketplace: &str,
-        plugin: &str,
+        plugin: Option<&str>,
         path: &str,
     ) -> Option<&LayoutFile> {
         let market = self.root.join(MARKETPLACES_DIR).join(marketplace);
-        let own = market.join(PLUGINS_DIR).join(plugin).join(path);
-        if self.file(&own).is_some() {
+        let own = plugin.map(|plugin| market.join(PLUGINS_DIR).join(plugin).join(path));
+        if own.is_some_and(|own| self.file(&own).is_some()) {
             return None;
         }
         self.file(&market.join(SHARED_DIR).join(path))

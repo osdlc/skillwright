@@ -275,7 +275,7 @@ impl Renderer<'_> {
     }
 
     /// Whether `file` sits in the marketplace's `shared/`.
-    fn in_shared(&self, file: &Path) -> bool {
+    pub(super) fn in_shared(&self, file: &Path) -> bool {
         self.layout
             .file(file)
             .is_some_and(LayoutFile::is_marketplace_shared)

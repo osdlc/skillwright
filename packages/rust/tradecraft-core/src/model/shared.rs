@@ -169,7 +169,7 @@ fn direct_uses(pack: &PackNotes<'_>, plugin: &Plugin) -> Vec<(PathBuf, BTreeSet<
             let command = hook.command.unwrap_or_default();
             for found in plugin_root_refs(&command) {
                 if let RootKind::Path(path) = found.kind
-                    && let Some(file) = pack.layout.shared_at(pack.market, pack.plugin, path)
+                    && let Some(file) = pack.layout.shared_at(pack.market, Some(pack.plugin), path)
                 {
                     out.push((file.path.clone(), BTreeSet::from([harness])));
                 }

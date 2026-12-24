@@ -17,7 +17,7 @@ use crate::error::CoreError;
 use crate::frontmatter::EntityKind;
 use crate::guard::within;
 use crate::hooks_file::CANONICAL_ROOT;
-use crate::layout::{Layout, MARKETPLACES_DIR, Place, SharedDir};
+use crate::layout::{Layout, MARKETPLACES_DIR, Place, SHARED_DIR, SharedDir};
 use crate::model::{LinkForm, PluginRootPath, ResolvedRef};
 use crate::note::read_utf8;
 use crate::refusal;
@@ -444,12 +444,28 @@ impl<'a> Renderer<'a> {
             ));
         }
         let layout = self.layout;
-        let shared = self
-            .plugin
-            .as_deref()
-            .and_then(|plugin| layout.shared_at(&self.market, plugin, &token.target));
-        if let Some(file) = shared {
-            self.shared.insert(file.path.clone());
+        // A shared file names only shared ones, so it means the same in every
+        // plugin. The plugin's own file there is then a collision.
+        let from_shared = self.in_shared(source_path);
+        let own = self.plugin.as_deref().filter(|_| !from_shared);
+        match layout.shared_at(&self.market, own, &token.target) {
+            Some(file) => {
+                self.shared.insert(file.path.clone());
+            }
+            None if from_shared => {
+                return Err(self.link_error(
+                    refusal::LINK_OUT_OF_SCOPE,
+                    source_path,
+                    written,
+                    format_args!(
+                        "names a file `{MARKETPLACES_DIR}/{}/{SHARED_DIR}/` does not hold, and a \
+                         shared file may use only shared files",
+                        self.market
+                    ),
+                    "section 3 rule 18",
+                ));
+            }
+            None => {}
         }
         let site = PluginRootPath {
             path: token.target.clone(),

@@ -298,8 +298,8 @@ So a `README.md` in `marketplaces/` or in `skills/` is an error.
       plugin's own file would have: `shared/scripts/x` ships as
       `<pack>/scripts/x`. So every link stays inside one pack.
     - A shared file may use other shared files, and they ship with it. It may
-      not link or embed a plugin's file or component, because it means the
-      same in every plugin.
+      not link, embed or name by `${PLUGIN_ROOT}/<path>` a plugin's file or
+      component, because it means the same in every plugin.
     - A shared file ships only for a harness whose pack holds something that
       uses it. One that only a command uses ships on Claude Code alone.
     - A shared file no plugin uses ships nowhere, and its links are not

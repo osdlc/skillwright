@@ -311,6 +311,23 @@ fn a_shared_file_does_not_reach_into_a_plugin() {
 }
 
 #[test]
+fn a_plugin_root_path_in_a_shared_file_names_only_shared_files() {
+    let written = "${PLUGIN_ROOT}/scripts/sign.sh";
+    let text = format!("Run `{written}`.\n");
+    let rule = ("shared/references/rule.md", text.as_str());
+    let own = ("plugins/craft/scripts/sign.sh", "craft\n");
+    let shared = ("shared/scripts/sign.sh", "shared\n");
+
+    // Linked or embedded, craft's script is not the one the text means.
+    for body in ["See [[rule]].", "![[rule]]"] {
+        let only_own = vault(body, "Nothing.", &[rule, own]);
+        holds(&refusal(&only_own), &["link-out-of-scope", rule.0, written]);
+        let both = vault(body, "Nothing.", &[rule, own, shared]);
+        holds(&refusal(&both), &["path-collision", own.0, shared.0]);
+    }
+}
+
+#[test]
 fn a_file_in_another_plugin_is_refused_saying_to_move_it() {
     let hint = "move it to `marketplaces/acme/shared/references/`";
     let file = ("plugins/craft/references/attribution.md", RULE);

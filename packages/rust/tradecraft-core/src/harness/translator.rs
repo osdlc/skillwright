@@ -341,10 +341,11 @@ impl Translator {
     /// One plugin's pack into `tree` under `base`: its skills, its commands
     /// where the pack has a place for one, its hooks, its assets, the
     /// marketplace's shared files it uses and its manifest. Returns the
-    /// carried skills' names, or `None` when this harness carries nothing of the plugin — a plugin whose every member's
-    /// kind this pack has no place for is absent entirely: no directory, no
-    /// manifest, no listing. A plugin with no member is carried, as its
-    /// manifest alone, by every harness built.
+    /// carried skills' names, or `None` when this harness carries nothing of
+    /// the plugin — a plugin whose every member's kind this pack has no place
+    /// for is absent entirely: no directory, no manifest, no listing. A plugin
+    /// with no member is carried, as its manifest alone, by every harness
+    /// built.
     ///
     /// # Errors
     ///
