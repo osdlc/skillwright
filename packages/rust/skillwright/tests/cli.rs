@@ -761,8 +761,9 @@ fn json_over_several_marketplaces_is_one_document() {
     assert_eq!(document["marketplaces"][0]["marketplace"], "a");
     assert_eq!(document["marketplaces"][0]["report"]["mode"], "check");
     assert_eq!(document["refused"][0]["marketplace"], "b");
+    assert_eq!(document["refused"][0]["token"], "unreadable-note");
     assert!(
-        document["refused"][0]["error"]
+        document["refused"][0]["detail"]
             .as_str()
             .unwrap()
             .contains("broken.md"),
@@ -1193,11 +1194,15 @@ fn json_emits_the_cores_own_report_mode_and_all() {
     // a marketplace (every one but Pi's).
     assert_eq!(units.iter().filter(|u| u["unit"] == "plugin").count(), 4);
     assert_eq!(units.iter().filter(|u| u["unit"] == "manifest").count(), 3);
+    // The status says whether the unit differed; `mode` gives the verb.
+    assert!(units.iter().all(|u| u["status"] == "differs"), "{report}");
 
     let checked = check_market(&vault, &["--json"]);
     assert_eq!(checked.code, 0, "{}", checked.stderr);
     let report: serde_json::Value = serde_json::from_str(&checked.stdout).unwrap();
     assert_eq!(report["mode"], "check");
+    let units = report["units"].as_array().unwrap();
+    assert!(units.iter().all(|u| u["status"] == "same"), "{report}");
 }
 
 #[test]

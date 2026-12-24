@@ -5,33 +5,36 @@
 //! It reads through [`discover_in`] (pass 1) and resolves through
 //! [`resolve_body`] (pass 2).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::cascade::{Cascade, belongs_to};
+use super::cascade::Cascade;
+use super::shared::{PackNotes, marketplace_shared};
 use super::{
     Asset, Body, Component, Extensions, HooksFile, Marketplace, Plugin, Resolved, Resource,
-    ResourceContent, Segment, pack_kind, segments,
+    ResourceContent, Segment, SkillId, pack_kind, segments,
 };
-use crate::compile::{CallContext, CompileSource, IndexedSkill, SkillIndex, compile_note};
+use crate::compile::{CallContext, CompileSource, SkillIndex, compile_note};
 use crate::discover::{
     DiscoveredComponent, DiscoveryReport, DiscoveryWarning, SkippedNote, discover_in,
     refuse_undescribed,
 };
 use crate::error::CoreError;
-use crate::export::MarketplaceConfig;
 use crate::frontmatter::{EntityKind, VaultFrontmatter};
 use crate::harness::PLUGIN_HOOKS_PATH;
 use crate::harness::manifest::plugin_version;
-use crate::harness::{HarnessProfile, SkillNaming, with_plugin_format};
+use crate::harness::{Harness, SkillNaming};
+use crate::model::config::MarketplaceConfig;
+use crate::note::{VaultNote, read_vault_note};
+use crate::refusal;
 use crate::settings::{RootFile, SharedDefaults};
-use crate::vault::{VaultNote, read_vault_note};
+use crate::text::named;
 
 pub use crate::layout::CHANGELOG_FILE;
 use crate::layout::{Layout, Place, SharedDir};
+use crate::model::vault::BuildScope;
 use crate::vfs::{Vfs, normalize};
 
 /// What a marketplace load reads: this vault, this marketplace of it, for
@@ -43,10 +46,10 @@ use crate::vfs::{Vfs, normalize};
 pub struct LoadRequest {
     /// Absolute path to the vault.
     pub vault_root: PathBuf,
-    /// Which marketplace to load, by folder. `None` names the vault's only
+    /// Which marketplace to load, by folder. Absent names the vault's only
     /// one.
-    #[serde(default)]
-    pub marketplace: Option<String>,
+    #[serde(default, rename = "marketplace")]
+    pub scope: BuildScope,
     /// Which harnesses to load for, by canonical name. It replaces the root
     /// file's `build.harnesses`; empty means that list. A body no harness
     /// here admits is read but not resolved.
@@ -60,64 +63,36 @@ impl LoadRequest {
     pub fn new(vault_root: impl Into<PathBuf>) -> Self {
         Self {
             vault_root: vault_root.into(),
-            marketplace: None,
+            scope: BuildScope::Vault,
             harnesses: BTreeSet::new(),
         }
     }
 }
 
-/// The harnesses `names` selects, every one when empty.
-///
-/// # Errors
-///
-/// `refused: unknown-harness` — a name no such harness answers to. Refused
-/// rather than ignored: silently building less than was asked for is the
-/// failure this crate is built around.
-pub(crate) fn selected_harnesses(
-    names: &BTreeSet<String>,
-) -> Result<Vec<&'static HarnessProfile>, CoreError> {
-    if names.is_empty() {
-        return Ok(with_plugin_format().collect());
-    }
-    let unknown: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !with_plugin_format().any(|spec| spec.name == *name))
-        .collect();
-    if !unknown.is_empty() {
-        return Err(CoreError::refused(
-            "unknown-harness",
-            format!(
-                "no harness named {} — this build renders {}. Nothing was written",
-                unknown.join(", "),
-                with_plugin_format()
-                    .map(|spec| spec.name)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ));
-    }
-    Ok(with_plugin_format()
-        .filter(|spec| names.contains(spec.name))
-        .collect())
-}
-
 /// The harnesses a build renders: those `chosen` names, else the root
-/// file's `build.harnesses`, else every harness. A choice replaces the root
-/// file's list; it may name a harness the list leaves out.
+/// file's `build.harnesses`, else every harness, in report order. A choice
+/// replaces the root file's list; it may name a harness the list leaves out.
 ///
 /// # Errors
 ///
-/// * `refused: unknown-harness` — a name no harness answers to.
+/// `refused: unknown-harness` — a name no harness answers to.
 pub(crate) fn built_harnesses(
     root: &RootFile,
     chosen: &BTreeSet<String>,
-) -> Result<Vec<&'static HarnessProfile>, CoreError> {
-    if chosen.is_empty() {
-        selected_harnesses(&root.harness_set())
+) -> Result<Vec<Harness>, CoreError> {
+    let names = if chosen.is_empty() {
+        root.harness_set()
     } else {
-        selected_harnesses(chosen)
+        chosen.clone()
+    };
+    if names.is_empty() {
+        return Ok(Harness::ALL.to_vec());
     }
+    let chosen: BTreeSet<Harness> = names
+        .iter()
+        .map(|name| Harness::parse(name))
+        .collect::<Result<_, _>>()?;
+    Ok(chosen.into_iter().collect())
 }
 
 /// Loads the marketplace a build renders.
@@ -131,7 +106,8 @@ pub(crate) fn built_harnesses(
 ///   marketplace.
 /// * `refused: missing-description` — a component with no `description`.
 /// * `refused: empty-marketplace` — the marketplace holds no plugin.
-/// * `refused: path-collision` — two components of one name in one plugin.
+/// * `refused: path-collision` — two components of one name in one plugin, or a
+///   marketplace-shared file that lands on the plugin's own.
 /// * What [`crate::hooks_file::parse_hooks_file`] refuses in a plugin's
 ///   `hooks/hooks.json`.
 /// * `refused: malformed` — a container block key holding the wrong
@@ -140,52 +116,85 @@ pub(crate) fn built_harnesses(
 /// * What [`crate::layout::read_layout`] refuses.
 pub fn load(vfs: &dyn Vfs, request: &LoadRequest) -> Result<Marketplace, CoreError> {
     let layout = crate::layout::read_layout(vfs, &normalize(&request.vault_root))?;
-    load_in(vfs, &layout, request)
-}
-
-/// [`load`] over a layout already read, so a build of several marketplaces
-/// walks the vault once.
-///
-/// # Errors
-///
-/// As [`load`], less the layout's own.
-pub fn load_in(
-    vfs: &dyn Vfs,
-    layout: &Layout,
-    request: &LoadRequest,
-) -> Result<Marketplace, CoreError> {
-    let root = crate::paths::read_root_file(vfs, &layout.root)?;
+    let root = crate::model::vault::read_root_file(vfs, &layout.root)?;
     let roots = built_harnesses(&root, &request.harnesses)?;
-    let scan = discover_in(vfs, layout)?;
-    load_for(
-        vfs,
-        layout,
-        &scan,
-        request.marketplace.as_deref(),
-        &roots,
-        &root.defaults,
-    )
+    let scan = discover_in(vfs, &layout)?;
+    load_for(vfs, &layout, &scan, &request.scope, &roots, &root.defaults)
 }
 
-/// [`load_in`] with the root file and pass 1 already done: `scan` is
+/// [`load`] with the root file and pass 1 already done: `scan` is
 /// [`discover_in`] over `layout`, `roots` the harnesses the model is for, and
 /// `defaults` the root file's shared defaults.
 pub(crate) fn load_for(
     vfs: &dyn Vfs,
     layout: &Layout,
     scan: &DiscoveryReport,
-    marketplace: Option<&str>,
-    roots: &[&'static HarnessProfile],
+    scope: &BuildScope,
+    roots: &[Harness],
     defaults: &SharedDefaults,
 ) -> Result<Marketplace, CoreError> {
-    let vault_root = layout.root.clone();
-    // The root file's own entry is configuration, not a note, and
-    // `check_block_values` below refuses it naming the marketplace. A note in
-    // another marketplace does not stop a build of this one.
-    let market_prefix = marketplace.map(|m| format!("{}/{m}/", crate::layout::MARKETPLACES_DIR));
+    refuse_skipped(scan, scope)?;
+    let Members {
+        market,
+        cascade,
+        mut plugins,
+        uncarried,
+        mut warnings,
+        checked,
+    } = members(scan, scope, defaults, &layout.root)?;
+    let config = &cascade.config;
+    pack_files(vfs, layout, &market, &mut plugins)?;
+    warnings.extend(changelog_warnings(vfs, layout, &market, config));
+    warnings.extend(load_hooks_files(vfs, layout, &market, roots, &mut plugins)?);
+    // One index for every call, over every skill, command and agent in the
+    // marketplace, whether or not a given harness ships it: which harness
+    // ships what is asked when the call is written.
+    let index = skill_index(
+        plugins
+            .values()
+            .flat_map(Plugin::components)
+            .chain(&uncarried)
+            .map(|c| &c.discovered),
+    );
+    let calls = CallContext {
+        skills: &index,
+        hand_written: hand_written_forms(&plugins, roots, config)?,
+    };
+    let compiled = resolve_members(vfs, layout, &market, &cascade, roots, &calls, &mut plugins)?;
+    for warning in compiled {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    warnings.sort_by(|a, b| a.path.cmp(&b.path));
+    apply_naming(&mut plugins, config)?;
+    Ok(Marketplace {
+        name: market,
+        config: cascade.config,
+        plugins,
+        uncarried,
+        warnings,
+        checked,
+        vault_root: layout.root.clone(),
+    })
+}
+
+/// Refuses a build over notes the scan skipped in `scope`. A note in another
+/// marketplace does not stop a build of this one.
+///
+/// # Errors
+///
+/// `refused: unreadable-note`, or `refused: malformed` when each skipped
+/// note holds a value of the wrong kind.
+fn refuse_skipped(scan: &DiscoveryReport, scope: &BuildScope) -> Result<(), CoreError> {
+    let market_prefix = scope
+        .marketplace()
+        .map(|m| format!("{}/{m}/", crate::layout::MARKETPLACES_DIR));
     let skipped: Vec<&SkippedNote> = scan
         .skipped
         .iter()
+        // The root file's own entry is configuration, not a note, and
+        // `check_block_values` refuses it naming the marketplace.
         .filter(|note| note.path != crate::settings::ROOT_FILE)
         .filter(|note| {
             market_prefix
@@ -193,41 +202,70 @@ pub(crate) fn load_for(
                 .is_none_or(|prefix| note.path.starts_with(prefix))
         })
         .collect();
-    if !skipped.is_empty() {
-        let (token, which) = skipped_wording(skipped.iter().copied());
-        // A note's own reason is said only when it differs from the token.
-        let notes: Vec<String> = skipped
-            .iter()
-            .map(|note| {
-                let said = if note.reason == token {
-                    note.detail.clone()
-                } else {
-                    note.sentence()
-                };
-                format!("{} ({said})", note.path)
-            })
-            .collect();
-        return Err(CoreError::refused(
-            token,
-            format!(
-                "the vault holds {} note(s) {which}, and a marketplace built \
-                 without them would sweep away what they publish: {}. Nothing was written",
-                notes.len(),
-                notes.join("; ")
-            ),
-        ));
+    if skipped.is_empty() {
+        return Ok(());
     }
-    let discovered = scan.components.clone();
+    let (token, which) = skipped_wording(skipped.iter().copied());
+    // A note's own reason is said only when it differs from the token.
+    let notes: Vec<String> = skipped
+        .iter()
+        .map(|note| {
+            let said = if note.reason == token {
+                note.detail.clone()
+            } else {
+                note.sentence()
+            };
+            format!("{} ({said})", note.path)
+        })
+        .collect();
+    Err(CoreError::refused(
+        token,
+        format!(
+            "the vault holds {} note(s) {which}, and a marketplace built \
+             without them would sweep away what they publish: {}. Nothing was written",
+            notes.len(),
+            notes.join("; ")
+        ),
+    ))
+}
+
+/// One marketplace's members, read in pass 1 and not yet resolved.
+struct Members {
+    /// The marketplace folder.
+    market: String,
+    cascade: Cascade,
+    plugins: BTreeMap<String, Plugin>,
+    uncarried: Vec<Component>,
+    /// The scan's warnings about these members, and the missing versions.
+    warnings: Vec<DiscoveryWarning>,
+    /// How many skills it holds.
+    checked: usize,
+}
+
+/// The members of the marketplace `scope` names, grouped by plugin.
+///
+/// # Errors
+///
+/// What [`resolve_marketplace`] and [`group_by_plugin`] refuse;
+/// `refused: malformed` for a container block value of the wrong kind,
+/// `missing-description` and `empty-marketplace`.
+fn members(
+    scan: &DiscoveryReport,
+    scope: &BuildScope,
+    defaults: &SharedDefaults,
+    vault_root: &Path,
+) -> Result<Members, CoreError> {
+    let discovered = &scan.components;
     // Which marketplaces the vault holds is read from every kind, not from the
     // skills alone: one holding only commands still exists, and naming it must
     // say it holds nothing to build rather than that it is not there.
-    let market = resolve_marketplace(&discovered, marketplace)?;
-    let cascade = Cascade::over(&discovered, &market, defaults);
+    let market = resolve_marketplace(discovered, scope.marketplace())?;
+    let cascade = Cascade::over(discovered, &market, defaults);
     // Before members inherit a block, so a wrong value names its container.
     crate::harness::manifest::check_block_values(&cascade.config)?;
     let belonging: Vec<&DiscoveredComponent> = discovered
         .iter()
-        .filter(|component| belongs_to(component, &market))
+        .filter(|c| c.position.marketplace() == market)
         .collect();
     // Only this marketplace's notes: another marketplace's gap neither
     // refuses this build nor appears in its report.
@@ -241,22 +279,14 @@ pub(crate) fn load_for(
         .filter(|w| ours.contains(w.path.as_str()))
         .cloned()
         .collect();
-    // Named, never dropped: a pack has a place for skills and commands and
-    // for nothing else, and a build that quietly omitted an agent would be
-    // the failure this crate is built around.
+    // Named, never dropped: a pack has a place for skills and for commands
+    // and for nothing else, and a build that quietly omitted an agent would
+    // be the failure this crate is built around.
     let uncarried: Vec<Component> = belonging
         .iter()
-        .filter(|c| !pack_kind(c.kind))
+        .filter(|c| !pack_kind(c.position.kind()))
         .map(|c| unread(c))
         .collect();
-    let of_kind = |kind: EntityKind| -> Vec<&DiscoveredComponent> {
-        belonging
-            .iter()
-            .copied()
-            .filter(|component| component.kind == kind)
-            .collect()
-    };
-    let (skills, commands) = (of_kind(EntityKind::Skill), of_kind(EntityKind::Command));
     // Before `empty-marketplace`, so an undescribed note is named.
     refuse_undescribed(
         belonging
@@ -264,14 +294,10 @@ pub(crate) fn load_for(
             .filter(|c| c.lacks_description())
             .map(|c| c.vault_relative_path.as_str()),
     )?;
-    let plugin_notes: Vec<&DiscoveredComponent> = belonging
-        .iter()
-        .copied()
-        .filter(|c| c.kind == EntityKind::Plugin && c.plugin.is_some())
-        .collect();
-    if plugin_notes.is_empty() && skills.is_empty() && commands.is_empty() {
+    let plugins = group_by_plugin(&belonging)?;
+    if plugins.is_empty() {
         return Err(CoreError::refused(
-            "empty-marketplace",
+            refusal::EMPTY_MARKETPLACE,
             format!(
                 "marketplace `{market}` under {} holds no plugin: add \
                  `{}/{market}/{}/<p>/<p>.md`. Nothing was written",
@@ -281,82 +307,68 @@ pub(crate) fn load_for(
             ),
         ));
     }
-    let name = cascade
-        .config
-        .name
-        .clone()
-        .unwrap_or_else(|| market.clone());
-    let mut plugins = group_by_plugin(&plugin_notes, &skills, &commands)?;
-    let config = &cascade.config;
-    warnings.extend(missing_versions(&discovered, &market, &plugins, config));
-    pack_files(vfs, layout, &market, &mut plugins)?;
-    warnings.extend(changelog_warnings(vfs, layout, &market, config));
-    warnings.extend(load_hooks_files(vfs, layout, &market, roots, &mut plugins)?);
-
-    // Pass 2. One index for every call, over every skill, command and agent
-    // in the marketplace under the plugin it ships in, whether or not a given
-    // harness ships it: which harness ships what is asked when the call is
-    // written.
-    let checked = skills.len();
-    let index = skill_index(
-        plugins
-            .values()
-            .flat_map(|plugin| plugin.components())
-            .chain(&uncarried)
-            .map(|c| &c.discovered),
-    );
-    let hand_written = hand_written_forms(&plugins, roots, config)?;
-    let calls = CallContext {
-        skills: &index.skills,
-        hand_written,
-        warnings: RefCell::new(Vec::new()),
-    };
-    for plugin in plugins.values_mut() {
-        let plugin_name = plugin.name.clone();
-        for component in plugin.skills.iter_mut().chain(plugin.commands.iter_mut()) {
-            if !roots
-                .iter()
-                .any(|root| kind_carried(&component.discovered, root))
-            {
-                continue;
-            }
-            let mut note = read_vault_note(vfs, &component.discovered.entry_path, component.kind)?;
-            cascade.apply(&mut note, component.kind, Some(&plugin_name));
-            component.extensions = extensions(&note.frontmatter, &component.discovered)?;
-            component.resolved = Some(resolve_body(
-                vfs,
-                layout,
-                &component.discovered,
-                note,
-                component.kind,
-                &calls,
-            )?);
-        }
-        plugin.references = shared_references(vfs, layout, &market, &plugin_name, &calls)?;
-    }
-    for warning in calls.warnings.into_inner() {
-        if !warnings.contains(&warning) {
-            warnings.push(warning);
-        }
-    }
-    warnings.sort_by(|a, b| a.path.cmp(&b.path));
-    apply_naming(&mut plugins, config)?;
-
-    Ok(Marketplace {
-        name,
-        folder: market,
-        config: cascade.config,
+    warnings.extend(missing_versions(&belonging, &plugins, &cascade.config));
+    let checked = plugins.values().map(|p| p.skills.len()).sum();
+    Ok(Members {
+        market,
+        cascade,
         plugins,
         uncarried,
         warnings,
         checked,
-        vault_root,
     })
+}
+
+/// Pass 2 over every member some harness in `roots` carries, each plugin's
+/// shared references, and the marketplace's shared files it uses. Returns
+/// what the compiles warned about, in the order they met it.
+///
+/// # Errors
+///
+/// What [`read_vault_note`], [`resolve_body`], [`shared_references`] and
+/// [`marketplace_shared`] refuse.
+fn resolve_members(
+    vfs: &dyn Vfs,
+    layout: &Layout,
+    market: &str,
+    cascade: &Cascade,
+    roots: &[Harness],
+    calls: &CallContext<'_>,
+    plugins: &mut BTreeMap<String, Plugin>,
+) -> Result<Vec<DiscoveryWarning>, CoreError> {
+    let mut warnings = Vec::new();
+    for plugin in plugins.values_mut() {
+        let plugin_name = plugin.name.clone();
+        for component in plugin.skills.iter_mut().chain(plugin.commands.iter_mut()) {
+            let kind = component.kind();
+            if !roots.iter().any(|root| root.format().carries(kind)) {
+                continue;
+            }
+            let found = &component.discovered;
+            let mut note = read_vault_note(vfs, &found.entry_path, kind)?;
+            cascade.apply(&mut note, kind, Some(&plugin_name));
+            component.extensions = extensions(&note.frontmatter, found)?;
+            let resolved = resolve_body(vfs, layout, found, note, calls, &mut warnings)?;
+            component.resolved = Some(resolved);
+        }
+        let pack = PackNotes {
+            vfs,
+            layout,
+            market,
+            plugin: &plugin_name,
+            calls,
+        };
+        let (references, used) = shared_references(&pack, &mut warnings)?;
+        plugin.references = references;
+        plugin.shared = marketplace_shared(&pack, plugin, used, &mut warnings)?;
+    }
+    Ok(warnings)
 }
 
 /// Pass 2 for one component: its body compiled once for every harness —
 /// embeds expanded, links pointed at the files that travel with it, calls at
-/// the skills and commands they name — and split into segments.
+/// the skills and commands they name — and split into segments. What the
+/// compile warned about is appended to `warnings`.
 ///
 /// # Errors
 ///
@@ -368,22 +380,32 @@ pub fn resolve_body(
     layout: &Layout,
     component: &DiscoveredComponent,
     note: VaultNote,
-    kind: EntityKind,
     calls: &CallContext<'_>,
+    warnings: &mut Vec<DiscoveryWarning>,
 ) -> Result<Resolved, CoreError> {
     let VaultNote {
         mut content,
         frontmatter,
     } = note;
     // Only the two kinds an invocation actually takes arguments at.
-    if matches!(kind, EntityKind::Skill | EntityKind::Command) {
+    if matches!(
+        component.position.kind(),
+        EntityKind::Skill | EntityKind::Command
+    ) {
         content.apply_arguments(&frontmatter.arguments);
     }
     let compiled = compile_note(
         vfs,
-        &CompileSource::new(layout, &component.entry_path, &component.name, calls),
+        &CompileSource {
+            layout,
+            entry_path: &component.entry_path,
+            plugin: component.position.plugin(),
+            skill_name: component.position.name(),
+            calls,
+        },
         &content.body,
     )?;
+    warnings.extend(compiled.warnings);
     let record = &compiled.recorded;
     let body = segments(&compiled.body, record);
     let resources = compiled
@@ -412,36 +434,13 @@ pub fn resolve_body(
         content,
         body,
         resources,
-        closures: compiled.closures,
+        shared: compiled.shared,
     })
 }
 
 /// The components a call may name.
-#[derive(Debug, Clone, Default)]
-pub struct Index {
-    skills: SkillIndex,
-}
-
-fn skill_index<'a>(skills: impl Iterator<Item = &'a DiscoveredComponent>) -> Index {
-    let skills = SkillIndex::new(
-        skills
-            .filter(|c| {
-                matches!(
-                    c.kind,
-                    EntityKind::Skill | EntityKind::Command | EntityKind::Agent
-                )
-            })
-            // Every component sits in a plugin (spec section 3).
-            .filter_map(|c| Some((c, c.plugin.clone()?)))
-            .map(|(c, plugin)| IndexedSkill {
-                entry_path: c.entry_path.clone(),
-                plugin,
-                name: c.name.clone(),
-                kind: c.kind,
-            })
-            .collect::<Vec<_>>(),
-    );
-    Index { skills }
+fn skill_index<'a>(components: impl Iterator<Item = &'a DiscoveredComponent>) -> SkillIndex {
+    SkillIndex::new(components.filter_map(SkillId::of).collect::<Vec<_>>())
 }
 
 /// The call strings a body may not write by hand, each with the name to
@@ -456,11 +455,11 @@ fn skill_index<'a>(skills: impl Iterator<Item = &'a DiscoveredComponent>) -> Ind
 /// What [`crate::harness::manifest::naming_of`] refuses.
 fn hand_written_forms(
     plugins: &BTreeMap<String, Plugin>,
-    roots: &[&'static HarnessProfile],
+    roots: &[Harness],
     config: &MarketplaceConfig,
 ) -> Result<BTreeMap<String, String>, CoreError> {
     let mut forms = BTreeMap::new();
-    for root in roots {
+    for &root in roots {
         for plugin in plugins.values() {
             let naming = crate::harness::manifest::naming_of(config, &plugin.name, root)?;
             if naming == SkillNaming::Bare {
@@ -469,15 +468,15 @@ fn hand_written_forms(
             let commands = plugin
                 .commands
                 .iter()
-                .filter(|_| root.format().carries_commands);
+                .filter(|_| root.format().carries(EntityKind::Command));
             for member in plugin.skills.iter().chain(commands) {
-                if let Ok(form) = crate::export::rendered_skill_call(
-                    root.runtime,
+                if let Ok(form) = crate::harness::rendered_skill_call(
+                    root.profile().runtime,
                     naming,
                     &plugin.name,
-                    &member.name,
+                    member.name(),
                 ) {
-                    forms.insert(form, member.name.clone());
+                    forms.insert(form, member.name().to_owned());
                 }
             }
         }
@@ -487,12 +486,15 @@ fn hand_written_forms(
 
 /// A resolved component's body and each resource's.
 fn bodies_of(resolved: &mut Resolved) -> impl Iterator<Item = &mut Body> {
-    std::iter::once(&mut resolved.body).chain(resolved.resources.iter_mut().filter_map(
-        |resource| match &mut resource.content {
-            ResourceContent::Body { body } => Some(body),
-            ResourceContent::Bytes { .. } => None,
-        },
-    ))
+    std::iter::once(&mut resolved.body).chain(resolved.resources.iter_mut().filter_map(body_of))
+}
+
+/// A compiled resource's body, `None` for one copied byte for byte.
+fn body_of(resource: &mut Resource) -> Option<&mut Body> {
+    match &mut resource.content {
+        ResourceContent::Body { body } => Some(body),
+        ResourceContent::Bytes { .. } => None,
+    }
 }
 
 /// Marks each plugin whose `<harness>: {naming: bare}` names its skills bare
@@ -504,16 +506,16 @@ fn apply_naming(
     config: &MarketplaceConfig,
 ) -> Result<(), CoreError> {
     // Per plugin, the harnesses that name it bare.
-    let mut bare_on: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for profile in crate::harness::with_plugin_format().filter(|p| p.format().naming_choice) {
-        let default = profile.format().naming;
+    let mut bare_on: BTreeMap<String, Vec<Harness>> = BTreeMap::new();
+    for harness in Harness::ALL {
+        let format = harness.format();
+        if !format.policy.naming_choice {
+            continue;
+        }
         for name in plugins.keys() {
-            let naming = crate::harness::manifest::naming_of(config, name, profile)?;
-            if naming == SkillNaming::Bare && naming != default {
-                bare_on
-                    .entry(name.clone())
-                    .or_default()
-                    .push(profile.name.to_owned());
+            let naming = crate::harness::manifest::naming_of(config, name, harness)?;
+            if naming == SkillNaming::Bare && naming != format.naming {
+                bare_on.entry(name.clone()).or_default().push(harness);
             }
         }
     }
@@ -525,15 +527,21 @@ fn apply_naming(
             plugin.bare_on.clone_from(bare);
         }
         let members = plugin.skills.iter_mut().chain(&mut plugin.commands);
-        for resolved in members.filter_map(|member| member.resolved.as_mut()) {
-            for body in bodies_of(resolved) {
-                for segment in &mut body.segments {
-                    if let Segment::Call { call } = segment
-                        && let Some(bare) = bare_on.get(&call.skill.plugin)
-                    {
-                        call.bare_on.clone_from(bare);
-                    }
-                }
+        let bodies = members
+            .filter_map(|member| member.resolved.as_mut())
+            .flat_map(bodies_of)
+            .chain(plugin.references.iter_mut().filter_map(body_of))
+            .chain(
+                plugin
+                    .shared
+                    .iter_mut()
+                    .filter_map(|s| body_of(&mut s.file)),
+            );
+        for segment in bodies.flat_map(|body| &mut body.segments) {
+            if let Segment::Call { call } = segment
+                && let Some(bare) = bare_on.get(&call.skill.plugin)
+            {
+                call.bare_on.clone_from(bare);
             }
         }
     }
@@ -543,9 +551,6 @@ fn apply_naming(
 /// A node read in pass 1 and not yet resolved.
 fn unread(component: &DiscoveredComponent) -> Component {
     Component {
-        kind: component.kind,
-        name: component.name.clone(),
-        path: component.vault_relative_path.clone(),
         extensions: Extensions::default(),
         resolved: None,
         discovered: component.clone(),
@@ -556,19 +561,22 @@ fn unread(component: &DiscoveredComponent) -> Component {
 /// one parsed but holds a value of the wrong kind, else `unreadable-note`.
 fn skipped_wording<'a>(
     notes: impl IntoIterator<Item = &'a SkippedNote>,
-) -> (&'static str, &'static str) {
+) -> (refusal::Token, &'static str) {
     let (mut wrong_kind, mut other) = (false, false);
     for note in notes {
-        if note.reason == "malformed" {
+        if note.reason == refusal::MALFORMED {
             wrong_kind = true;
         } else {
             other = true;
         }
     }
     match (wrong_kind, other) {
-        (true, false) => ("malformed", "with a value of the wrong kind"),
-        (true, true) => ("unreadable-note", "this scan could not read or refused"),
-        _ => ("unreadable-note", "this scan could not read"),
+        (true, false) => (refusal::MALFORMED, "with a value of the wrong kind"),
+        (true, true) => (
+            refusal::UNREADABLE_NOTE,
+            "this scan could not read or refused",
+        ),
+        _ => (refusal::UNREADABLE_NOTE, "this scan could not read"),
     }
 }
 
@@ -582,20 +590,12 @@ fn extensions(
     frontmatter: &VaultFrontmatter,
     component: &DiscoveredComponent,
 ) -> Result<Extensions, CoreError> {
-    let blocks =
-        super::cascade::fold_harness_blocks(frontmatter, &component.entry_path, component.kind)?;
+    let blocks = super::cascade::fold_harness_blocks(
+        frontmatter,
+        &component.entry_path,
+        component.position.kind(),
+    )?;
     Ok(Extensions { blocks })
-}
-
-// --- What the build used to decide before it rendered ------------------------
-
-/// Whether this harness's pack carries this member: its pack format has a
-/// place for the member's kind.
-pub(crate) fn kind_carried(component: &DiscoveredComponent, spec: &HarnessProfile) -> bool {
-    match component.kind {
-        EntityKind::Command => spec.format().carries_commands,
-        _ => true,
-    }
 }
 
 /// A warning for each plugin of `market` whose note states no `version`. It
@@ -603,19 +603,18 @@ pub(crate) fn kind_carried(component: &DiscoveredComponent, spec: &HarnessProfil
 /// compares versions to decide whether an installed pack is out of date, so a
 /// pack that never states one never looks updated.
 fn missing_versions(
-    discovered: &[DiscoveredComponent],
-    market: &str,
+    belonging: &[&DiscoveredComponent],
     plugins: &BTreeMap<String, Plugin>,
     config: &MarketplaceConfig,
 ) -> Vec<DiscoveryWarning> {
-    discovered
+    belonging
         .iter()
-        .filter(|c| c.kind == EntityKind::Plugin && belongs_to(c, market))
-        .filter(|c| plugins.contains_key(c.folder()))
+        .filter(|c| c.position.kind() == EntityKind::Plugin)
+        .filter(|c| plugins.contains_key(c.position.name()))
         .filter(|c| {
             config
                 .plugins
-                .get(c.folder())
+                .get(c.position.name())
                 .and_then(|o| o.identity.version.as_ref())
                 .is_none()
         })
@@ -625,7 +624,7 @@ fn missing_versions(
             detail: format!(
                 "plugin `{}` states no version; published as `0.1.0`. Set `version` on \
                  its note so a harness can tell an update from what it has",
-                c.name
+                c.position.name()
             ),
         })
         .collect()
@@ -644,13 +643,13 @@ fn resolve_marketplace(
 ) -> Result<String, CoreError> {
     let present: BTreeSet<&str> = discovered
         .iter()
-        .filter(|c| c.kind == EntityKind::Marketplace)
-        .map(DiscoveredComponent::folder)
+        .filter(|c| c.position.kind() == EntityKind::Marketplace)
+        .map(|c| c.position.name())
         .collect();
     match (requested, present.len()) {
         (Some(name), _) if present.contains(name) => Ok(name.to_owned()),
         (Some(name), _) => Err(CoreError::refused(
-            "unknown-marketplace",
+            refusal::UNKNOWN_MARKETPLACE,
             format!(
                 "no marketplace `{name}` in this vault: it holds {}",
                 if present.is_empty() {
@@ -662,11 +661,11 @@ fn resolve_marketplace(
         )),
         (None, 1) => Ok(present.first().map(|m| (*m).to_owned()).unwrap_or_default()),
         (None, 0) => Err(CoreError::refused(
-            "empty-marketplace",
+            refusal::EMPTY_MARKETPLACE,
             "this vault holds no marketplace: add `marketplaces/<m>/<m>.md`. Nothing was written",
         )),
         (None, _) => Err(CoreError::refused(
-            "ambiguous-marketplace",
+            refusal::AMBIGUOUS_MARKETPLACE,
             format!(
                 "this vault holds {}: name the marketplace to use",
                 named(&present)
@@ -675,62 +674,42 @@ fn resolve_marketplace(
     }
 }
 
-/// `` `a`, `b` and `c` `` — for a refusal that has to name what it found.
-fn named(names: &BTreeSet<&str>) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    match quoted.split_last() {
-        None => String::new(),
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// Plugins, members in discovery's name order.
+/// Plugins, members in discovery's name order. Every plugin note makes a
+/// plugin, so one with no component still builds.
 ///
 /// # Errors
 ///
 /// `refused: path-collision` — two members of the same kind landing on one
 /// directory.
 fn group_by_plugin(
-    notes: &[&DiscoveredComponent],
-    skills: &[&DiscoveredComponent],
-    commands: &[&DiscoveredComponent],
+    belonging: &[&DiscoveredComponent],
 ) -> Result<BTreeMap<String, Plugin>, CoreError> {
     type Pick = fn(&mut Plugin) -> &mut Vec<Component>;
-    let kinds: [(&[&DiscoveredComponent], Pick); 2] = [
-        (skills, |plugin| &mut plugin.skills),
-        (commands, |plugin| &mut plugin.commands),
+    let kinds: [(EntityKind, Pick); 2] = [
+        (EntityKind::Skill, |plugin| &mut plugin.skills),
+        (EntityKind::Command, |plugin| &mut plugin.commands),
     ];
-    // Every plugin note, so a plugin with no component still builds.
-    let mut plugins: BTreeMap<String, Plugin> = notes
+    let mut plugins: BTreeMap<String, Plugin> = BTreeMap::new();
+    let notes = belonging
         .iter()
-        .filter_map(|note| {
-            let name = note.plugin.clone()?;
-            let plugin = Plugin {
-                name: name.clone(),
-                ..Plugin::default()
-            };
-            Some((name, plugin))
-        })
-        .collect();
-    for (members, pick) in kinds {
-        for member in members {
-            let name = member.plugin.as_deref().unwrap_or_default();
-            let plugin = plugins.entry(name.to_owned()).or_insert_with(|| Plugin {
-                name: name.to_owned(),
-                ..Plugin::default()
-            });
-            let siblings = pick(plugin);
-            if let Some(first) = siblings.iter().find(|m| m.name == member.name) {
+        .filter(|c| c.position.kind() == EntityKind::Plugin);
+    for note in notes {
+        plugin_named(&mut plugins, note.position.name());
+    }
+    for (kind, pick) in kinds {
+        for member in belonging.iter().filter(|c| c.position.kind() == kind) {
+            let name = member.position.plugin().unwrap_or_default();
+            let siblings = pick(plugin_named(&mut plugins, name));
+            if let Some(first) = siblings.iter().find(|m| m.name() == member.position.name()) {
                 return Err(CoreError::refused(
-                    "path-collision",
+                    refusal::PATH_COLLISION,
                     format!(
                         "`{}` and `{}` both render as {} `{}` of plugin `{name}` — two \
                          components cannot publish onto one directory",
-                        first.path,
+                        first.path(),
                         member.vault_relative_path,
-                        member.kind.as_str(),
-                        member.name
+                        kind.as_str(),
+                        member.position.name()
                     ),
                 ));
             }
@@ -738,6 +717,14 @@ fn group_by_plugin(
         }
     }
     Ok(plugins)
+}
+
+/// The plugin `name` of `plugins`, added empty when missing.
+fn plugin_named<'p>(plugins: &'p mut BTreeMap<String, Plugin>, name: &str) -> &'p mut Plugin {
+    plugins.entry(name.to_owned()).or_insert_with(|| Plugin {
+        name: name.to_owned(),
+        ..Plugin::default()
+    })
 }
 
 /// What a plugin ships at its pack root, read from the layout: its
@@ -770,8 +757,9 @@ fn pack_files(
     Ok(())
 }
 
-/// Whether `place` is Markdown in a plugin's shared `references/`.
-fn shared_markdown(place: &Place) -> bool {
+/// Whether `place` is Markdown in the shared `references/` of a plugin or of
+/// the marketplace.
+pub(super) fn shared_markdown(place: &Place) -> bool {
     matches!(
         place,
         Place::Shared {
@@ -782,44 +770,33 @@ fn shared_markdown(place: &Place) -> bool {
     )
 }
 
-/// The Markdown in plugin `plugin`'s shared `references/`, each compiled
-/// as a file with no component: its links start at step 2 and are written
-/// from where it lands, at the pack root (spec section 4 rule 3).
+/// The Markdown in the plugin's shared `references/`, each compiled as a file
+/// with no component: its links start at step 2 and are written from where it
+/// lands, at the pack root (spec section 4 rule 3). Also returns the
+/// marketplace's shared files they use. What the compiles warned about is
+/// appended to `warnings`.
 ///
 /// # Errors
 ///
 /// What [`crate::compile::compile_note`] refuses.
 fn shared_references(
-    vfs: &dyn Vfs,
-    layout: &Layout,
-    market: &str,
-    plugin: &str,
-    calls: &CallContext<'_>,
-) -> Result<Vec<Resource>, CoreError> {
+    pack: &PackNotes<'_>,
+    warnings: &mut Vec<DiscoveryWarning>,
+) -> Result<(Vec<Resource>, BTreeSet<PathBuf>), CoreError> {
     let mut out = Vec::new();
-    for file in layout.files_of(market) {
-        let (Place::Shared { path, .. }, Some(owner)) = (&file.place, file.plugin.as_deref())
-        else {
+    let mut used = BTreeSet::new();
+    for file in pack.layout.files_of(pack.market) {
+        let Place::Shared { path, .. } = &file.place else {
             continue;
         };
-        if owner != plugin || !shared_markdown(&file.place) {
+        if file.plugin.as_deref() != Some(pack.plugin) || !shared_markdown(&file.place) {
             continue;
         }
-        let raw = crate::skill::read_utf8(vfs, &file.path)?;
-        // Its frontmatter ships as written; only the body is compiled.
-        let split = frontmatter_lossless::split(&raw);
-        let source = CompileSource::new(layout, &file.path, path, calls);
-        let compiled = compile_note(vfs, &source, split.body)?;
-        let text = frontmatter_lossless::compose(split.yaml, &compiled.body, split.shape);
-        out.push(Resource {
-            path: path.clone(),
-            content: ResourceContent::Body {
-                body: segments(&text, &compiled.recorded),
-            },
-            executable: vfs.is_executable(&file.path),
-        });
+        let (resource, uses) = pack.compile(&file.path, path, warnings)?;
+        out.push(resource);
+        used.extend(uses);
     }
-    Ok(out)
+    Ok((out, used))
 }
 
 /// A warning for each plugin whose `CHANGELOG.md` has no heading naming the
@@ -877,7 +854,7 @@ fn load_hooks_files(
     vfs: &dyn Vfs,
     layout: &Layout,
     market: &str,
-    roots: &[&'static HarnessProfile],
+    roots: &[Harness],
     plugins: &mut BTreeMap<String, Plugin>,
 ) -> Result<Vec<DiscoveryWarning>, CoreError> {
     let mut warnings = Vec::new();
@@ -889,21 +866,25 @@ fn load_hooks_files(
             continue;
         };
         let text = String::from_utf8(vfs.read_file(&file.path)?).map_err(|_| {
-            CoreError::refused("malformed-hooks-file", format!("{}: not UTF-8", file.rel))
+            CoreError::refused_at(refusal::MALFORMED_HOOKS_FILE, &file.rel, "not UTF-8")
         })?;
         let hooks = crate::hooks_file::parse_hooks_file(&text, &file.rel)?;
-        for root in roots.iter().filter(|root| root.format().carries_hooks) {
-            if !group.carried_by(|c| kind_carried(&c.discovered, root)) {
+        for root in roots
+            .iter()
+            .filter(|root| root.format().policy.carries_hooks)
+        {
+            if !group.carried_by(|c| root.format().carries(c.kind())) {
                 continue;
             }
             for hook in &hooks {
-                if let Some(why) = agent_adapt::render::hook_refusal(hook, root.runtime) {
+                if let Some(why) = agent_adapt::render::hook_refusal(hook, root.profile().runtime) {
                     warnings.push(DiscoveryWarning {
                         path: file.rel.clone(),
                         reason: "hook-left-out".to_owned(),
                         detail: format!(
                             "plugin `{plugin}`'s {} pack leaves out a `{}` hook: {why}",
-                            root.label, hook.event
+                            root.profile().label,
+                            hook.event
                         ),
                     });
                 }
@@ -913,9 +894,8 @@ fn load_hooks_files(
             path: file.rel.clone(),
             hooks,
         });
-        let cursor_built = roots.iter().any(|root| {
-            root.name == "cursor" && group.carried_by(|c| kind_carried(&c.discovered, root))
-        });
+        let cursor_built = roots.contains(&Harness::Cursor)
+            && group.carried_by(|c| Harness::Cursor.format().carries(c.kind()));
         if cursor_built {
             warnings.push(DiscoveryWarning {
                 path: file.rel.clone(),

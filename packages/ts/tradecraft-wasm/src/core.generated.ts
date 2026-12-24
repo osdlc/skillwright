@@ -16,6 +16,9 @@
  * each field rather than two that can disagree.
  */
 
+/** A harness a marketplace is built for. */
+export type Harness = "claude" | "codex" | "cursor" | "pi";
+
 /** A parsed root file. */
 export interface RootFile {
   /** The shared defaults. */
@@ -108,8 +111,11 @@ export interface DiscoveryReport {
 
 /** One component, as discovery hands it to the verbs. */
 export interface DiscoveredComponent {
-  /** The folder's name, which the layout has checked against the name rule. */
-  name: string;
+  /**
+   * Where the note sits: its marketplace, plugin, kind and folder name,
+   * which the layout has checked against the name rule.
+   */
+  position: Position;
 
   /**
    * The frontmatter `description`, ≤1024 characters. Empty when the note
@@ -117,18 +123,6 @@ export interface DiscoveredComponent {
    * ([`Self::lacks_description`]); a container need not have one.
    */
   description: string;
-
-  /** What this component is, from its position. */
-  kind: EntityKind;
-
-  /** The plugin folder holding this note. `None` for a marketplace's note. */
-  plugin: string | null;
-
-  /**
-   * The marketplace folder this sits under. `None` for a marketplace's
-   * own note.
-   */
-  marketplace: string | null;
 
   /** Absolute path of the entry note. */
   entry_path: string;
@@ -176,6 +170,38 @@ export interface DiscoveredComponent {
    */
   unknown_keys?: string[];
 }
+
+/**
+ * What a path under the root is, by its position. On the wire, `at` names
+ * the variant.
+ */
+export type Position =
+  /** `marketplaces/<m>/<m>.md`. */
+  | {
+      at: "marketplace";
+      /** The marketplace folder. */
+      marketplace: string;
+    }
+  /** `marketplaces/<m>/plugins/<p>/<p>.md`. */
+  | {
+      at: "plugin";
+      /** The marketplace folder. */
+      marketplace: string;
+      /** The plugin folder. */
+      plugin: string;
+    }
+  /** `marketplaces/<m>/plugins/<p>/<kind>/<c>/<c>.md`. */
+  | {
+      at: "component";
+      /** The marketplace folder. */
+      marketplace: string;
+      /** The plugin folder. */
+      plugin: string;
+      /** The component's kind, from its kind folder. */
+      kind: EntityKind;
+      /** The component folder. */
+      name: string;
+    };
 
 /**
  * Which kind of unit a note is: what the folder it sits in names.
@@ -280,11 +306,8 @@ export interface SkippedNote {
   path: string;
 
   /**
-   * A closed-set reason token. The refusals that already carry one keep it
-   * (`malformed`); everything else — frontmatter that will not parse,
-   * a name the Agent Skills spec does not admit, an unreadable file — is
-   * `unreadable-note`, the vocabulary's entry for "this note does not
-   * parse".
+   * The refusal's token, from [`crate::refusal`]. An error with no token,
+   * such as a file that cannot be read, is `unreadable-note`.
    */
   reason: string;
 
@@ -321,7 +344,7 @@ export interface VaultRequest {
   /** Absolute path to the vault root. */
   vault_root: string;
 
-  /** Which marketplace to build, by folder. `None` builds every one. */
+  /** Which marketplace to build, by folder. Absent builds every one. */
   marketplace?: string;
 
   /**
@@ -357,8 +380,8 @@ export interface VaultReport {
   marketplaces: MarketplaceReport[];
 
   /**
-   * A check's refused marketplaces, in folder order. A build that meets a
-   * refusal fails whole, so its report holds none.
+   * The refused marketplaces, in folder order. A build that meets one
+   * writes nothing.
    */
   refused?: MarketplaceRefusal[];
 }
@@ -375,15 +398,15 @@ export interface MarketplaceReport {
 /** What one export did, or would do — per plugin, per root. */
 export interface ExportReport {
   /**
-   * The mode the report describes, so `ok`/`drift` and
-   * `written`/`unchanged` read against the right verb.
+   * The mode the report describes, which gives each [`UnitStatus`] its
+   * verb.
    */
   mode: ExportMode;
 
   /** How many skills discovery found. */
   checked: number;
 
-  /** Check: anything drifted or stale. Build: anything was swapped. */
+  /** Anything differs or is stale: drift for a check, a swap for a build. */
   changed: boolean;
 
   /**
@@ -408,7 +431,7 @@ export type ExportUnit =
   | {
       unit: "plugin";
       /** The harness root the plugin sits in. */
-      root: string;
+      root: Harness;
       /** The plugin's name. */
       name: string;
       /** Member skills admitted to this root. */
@@ -428,7 +451,7 @@ export type ExportUnit =
   | {
       unit: "manifest";
       /** The harness root the manifest sits in. */
-      root: string;
+      root: Harness;
       /** Whether the manifest matches what is installed. */
       status: UnitStatus;
     }
@@ -443,7 +466,7 @@ export type ExportUnit =
   | {
       unit: "stale";
       /** The harness root the path sits in. */
-      root: string;
+      root: Harness;
       /** The stale path, relative to the destination. */
       path: string;
       /** What the stale path is. */
@@ -454,7 +477,7 @@ export type ExportUnit =
    * dropped.
    *
    * A pack has a place for skills, and for commands on a root whose
-   * [`crate::harness::PluginFormat::carries_commands`] is `true`.
+   * format carries them ([`crate::harness::PluginFormat::carries`]).
    * Everything else is named here rather than dropped; what a build must
    * not do is leave silently.
    *
@@ -465,18 +488,19 @@ export type ExportUnit =
   | {
       unit: "not-carried";
       /** The root that cannot carry the component, or `None` when no root can. */
-      root: string | null;
+      root: Harness | null;
       /** The component's path in the vault. */
       path: string;
       /** The component's kind. */
-      kind: string;
+      kind: EntityKind;
     };
 
 /**
- * One unit's outcome. `check` speaks `ok`/`drift`; `build` speaks
- * `written`/`unchanged` — the same comparison, two verbs.
+ * Whether a unit matches what is installed. [`ExportReport::mode`] gives
+ * the verb: a check says `ok` or `drift`, a build `unchanged` or `written`.
+ * Closed: a unit either matches or does not.
  */
-export type UnitStatus = "ok" | "drift" | "written" | "unchanged";
+export type UnitStatus = "same" | "differs";
 
 /**
  * A plugin whose members changed since it was last built, with its own
@@ -509,13 +533,16 @@ export interface VersionBumpSuggestion {
  */
 export type StaleKind = "plugin" | "file" | "empty-dir";
 
-/** A marketplace a check could not plan, in a [`VaultReport`]. */
+/** A marketplace that could not be planned, in a [`VaultReport`]. */
 export interface MarketplaceRefusal {
   /** The marketplace's folder name. */
   marketplace: string;
 
-  /** What refused it, as the error reads. */
-  error: string;
+  /** The refusal's token, or `None` for an error that is not a refusal. */
+  token: string | null;
+
+  /** What refused it, after the token: [`CoreError::detail`]. */
+  detail: string;
 }
 
 /**
@@ -528,7 +555,7 @@ export interface LoadRequest {
   vault_root: string;
 
   /**
-   * Which marketplace to load, by folder. `None` names the vault's only
+   * Which marketplace to load, by folder. Absent names the vault's only
    * one.
    */
   marketplace?: string;
@@ -580,10 +607,17 @@ export interface Plugin {
   references: string[];
 
   /**
+   * The paths, from the plugin root, of the files of the marketplace's
+   * `shared/` it uses. A file only a command or a hook uses ships only for
+   * the harnesses that carry it.
+   */
+  shared: string[];
+
+  /**
    * The harnesses that name this plugin's skills without the plugin
    * prefix their default adds.
    */
-  bare_on?: Target[];
+  bare_on?: Harness[];
 }
 
 /** A skill, a command or an agent. */
@@ -624,7 +658,10 @@ export interface SkillId {
   /** Its source name. */
   name: string;
 
-  /** A skill or a command. */
+  /**
+   * A skill or a command. The call index also holds agents, and a call
+   * to one is refused: no pack contains agents.
+   */
   kind: EntityKind;
 }
 
@@ -636,9 +673,6 @@ export interface Asset {
   /** Whether it is executable. */
   executable: boolean;
 }
-
-/** A harness name: one of `KNOWN_TARGETS`. */
-export type Target = "claude" | "codex" | "cursor" | "pi";
 
 /**
  * The request each export deserializes, by the name JavaScript calls it.
@@ -653,7 +687,7 @@ export interface WasmRequests {
  * The report each export serializes back.
  */
 export interface WasmResponses {
-  knownTargets: string[];
+  knownTargets: Harness[];
   parseRootFile: RootFile;
   discoverComponents: DiscoveryReport;
   buildVault: VaultReport;

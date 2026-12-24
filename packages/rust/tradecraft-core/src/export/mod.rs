@@ -9,11 +9,11 @@
 //! # One directory, one tree per harness
 //!
 //! `build` writes each marketplace into `<root>/dist/<m>/`
-//! ([`crate::paths::dist_dir`]); nothing moves it. Each harness gets its own
-//! top-level tree inside it (`HarnessProfile::tree`): `.claude-plugin/`,
-//! `.agents/`, `.cursor-plugin/` and `.pi/`. Each tree carries that harness's
-//! marketplace manifest (Pi has none), its pack manifests in its own dialect,
-//! and every skill, at `<packs>/<plugin>/skills/<name>/`.
+//! ([`crate::model::vault::dist_dir`]); nothing moves it. Each harness gets
+//! its own top-level tree inside it: `.claude-plugin/`, `.agents/`,
+//! `.cursor-plugin/` and `.pi/`. Each tree carries that harness's marketplace
+//! manifest (Pi has none), its pack manifests in its own dialect, and every
+//! skill, at `<packs>/<plugin>/skills/<name>/`.
 //!
 //! The trees are disjoint by construction: the harnesses translate a skill's
 //! tool names and frontmatter differently, so the same skill is one file per
@@ -21,12 +21,11 @@
 //!
 //! A plugin's commands render alongside its skills, at
 //! `<packs>/<plugin>/commands/<name>.<ext>`, on each harness whose plugin
-//! format has a place for them
-//! ([`crate::harness::PluginFormat::carries_commands`]). A command narrowed
-//! out this way has no file and no manifest mention there, and the report
-//! names it as [`ExportUnit::NotCarried`] for that harness.
+//! format has a place for them ([`crate::harness::PluginFormat::carries`]).
+//! A command narrowed out this way has no file and no manifest mention there,
+//! and the report names it as [`ExportUnit::NotCarried`] for that harness.
 //!
-//! Which harnesses a build renders is [`VaultRequest::harnesses`] when it
+//! Which harnesses a build renders is [`BuildOptions::harnesses`] when it
 //! names any, else the root file's `build.harnesses`, else all of them. A
 //! name no harness answers to is refused rather than ignored — publishing
 //! other than was asked for, quietly, is the failure this crate is built
@@ -35,9 +34,9 @@
 //! # One model, one tree per harness
 //!
 //! The vault is loaded once into the marketplace model ([`crate::model`]) —
-//! every note read, every body resolved — and each harness's translator
-//! (`HarnessTranslator`) writes that model as its tree.
-//! What a note means is decided once, harness blocks included.
+//! every note read, every body resolved — and the translator writes that
+//! model as each harness's tree. What a note means is decided once, harness
+//! blocks included.
 //!
 //! # One render, two verbs
 //!
@@ -60,14 +59,14 @@
 //! directory guaranteed to share a filesystem with the thing being replaced
 //! is its own parent. A failure mid-swap rolls back every path already
 //! swapped, restores the failing path's own backup, and surfaces as
-//! [`CoreError::SwapFailed`] saying so. [`build_vault`] stages every
+//! [`CoreError::SwapFailed`] saying so. [`VaultPlan::commit`] stages every
 //! marketplace before it swaps any, and a failure rolls back every
 //! marketplace already swapped.
 //!
 //! # A build replaces only what it owns
 //!
-//! The swap unit is what [`HarnessProfile::owned_paths`] names: a harness's
-//! packs folder and its marketplace manifest. Those are generated output,
+//! The swap unit is what [`owned_paths`] names: a harness's packs folder and
+//! its marketplace manifest. Those are generated output,
 //! replaced on every build. Anything inside them the render did not produce —
 //! a stale pack, a stray file, an empty directory — goes with the swap, and
 //! `check` reports exactly that set as stale, which is what keeps its verdict
@@ -85,66 +84,34 @@
 //! defaults are read from the vault's `skillwright.md` through the [`Vfs`],
 //! like every note; a request cannot carry them.
 //!
-//! # One render, then the write
+//! # Plan once, then commit
 //!
-//! [`build_vault`] is the one entry point. It loads, renders and compares
-//! every marketplace, and writes nothing until all of them are planned, so a
-//! refusal in one leaves all of them unwritten. Then a build swaps in what
-//! drifted.
+//! [`plan`] renders and compares every marketplace of a loaded vault, and
+//! writes nothing. [`VaultPlan::report`] says what it found, and
+//! [`VaultPlan::commit`] swaps in what drifted, or writes nothing when any
+//! marketplace was refused. [`build_vault`] does all three in one call.
+
+mod dest;
+mod report;
+mod swap;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use agent_adapt::RuntimeId;
 use serde::{Deserialize, Serialize};
 
-use crate::discover::{DiscoveryReport, DiscoveryWarning, name_refusal};
+use crate::discover::DiscoveryReport;
 use crate::error::CoreError;
-use crate::frontmatter::ContainerIdentity;
-use crate::harness::manifest::{is_os_file, overrides_for};
-use crate::harness::translator::GENERATED_MARKER;
-pub use crate::harness::{CliInvocation, PluginDialect, SkillNaming};
-use crate::harness::{HarnessProfile, HarnessTranslator, translator_for, with_plugin_format};
-use crate::layout::Layout;
-use crate::model::load::{built_harnesses, kind_carried, load_for};
+use crate::harness::{Harness, Translator};
+use crate::model::load::{built_harnesses, load_for};
+use crate::model::vault::{BuildScope, LoadedVault, VaultMarketplace, load_vault};
 use crate::model::{Component, Marketplace};
-use crate::paths::{VaultMarketplace, load_vault, read_root_file};
+use crate::refusal;
 use crate::settings::RootFile;
-use crate::skill::forward_slashed;
-use crate::status::{VersionBumpSuggestion, version_bump_if_unmoved};
 use crate::vfs::{PreviewWrite, Vfs, normalize};
-
-/// One marketplace export: this vault, built into its `dist/<m>/` or checked
-/// against it. [`VaultRequest`] is the public form.
-#[derive(Debug, Clone)]
-pub(crate) struct ExportRequest {
-    /// Absolute path to the vault root. Discovery, compilation, the output
-    /// folder and the provenance markers all resolve against it.
-    pub vault_root: PathBuf,
-    /// Which marketplace this build renders, by folder. `None` names the
-    /// vault's only one; a vault holding more than one is refused.
-    pub marketplace: Option<String>,
-    /// [`VaultRequest::harnesses`].
-    pub harnesses: BTreeSet<String>,
-    /// Build, or check.
-    pub mode: ExportMode,
-    /// [`VaultRequest::compare_with`].
-    pub compare_with: Option<PathBuf>,
-}
-
-impl ExportRequest {
-    /// A build of the vault at `vault_root`. Every other field starts empty,
-    /// and the mode is a build; set them after.
-    pub(crate) fn new(vault_root: impl Into<PathBuf>) -> Self {
-        Self {
-            vault_root: vault_root.into(),
-            marketplace: None,
-            harnesses: BTreeSet::new(),
-            mode: ExportMode::default(),
-            compare_with: None,
-        }
-    }
-}
+use dest::{Snapshot, admitted_plugins, diff_root};
+pub use report::{ExportReport, ExportUnit, StaleKind, UnitStatus, VersionBumpSuggestion};
+use swap::{Swap, commit};
 
 /// Whether an export writes the marketplace, or only reports its drift.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,250 +124,9 @@ pub enum ExportMode {
     Check,
 }
 
-/// The marketplace and its plugins as the cascade folds them: the root
-/// file's shared defaults, the marketplace note over them, and each plugin
-/// note. Built only by [`crate::model::Cascade`], never by a host.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct MarketplaceConfig {
-    /// The name both manifests publish under: the marketplace note's.
-    pub name: Option<String>,
-    /// The marketplace's own one-line description, from its note. Optional in
-    /// every dialect, and placed differently by each — see
-    /// `claude_marketplace_manifest` and `cursor_marketplace_manifest`.
-    pub description: Option<String>,
-    /// The marketplace's manifest fields. Each field the key table says a
-    /// plugin inherits is each plugin's default.
-    pub identity: ContainerIdentity,
-    /// The marketplace's harness blocks, keyed by harness (`codex`, …), each
-    /// a map of that harness's own manifest keys. Merged over the generated
-    /// marketplace manifest, and inherited by every plugin key by key.
-    pub blocks: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
-    /// Each plugin note's manifest fields, keyed by plugin name.
-    pub plugins: BTreeMap<String, PluginOverrides>,
-}
-
-/// What one plugin note says about its manifest. Every absence has a
-/// documented default.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PluginOverrides {
-    /// Default `Skills: <names>.` over the root's own member list.
-    pub description: Option<String>,
-    /// The plugin's manifest fields. Each [`crate::keys::inherits`] key it
-    /// leaves unset is the marketplace's.
-    pub identity: ContainerIdentity,
-    /// The plugin note's harness blocks, keyed by harness. Merged over the
-    /// marketplace's blocks key by key, then over the plugin's manifest and
-    /// its marketplace entry.
-    pub blocks: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
-}
-
-/// What one export did, or would do — per plugin, per root.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ExportReport {
-    /// The mode the report describes, so `ok`/`drift` and
-    /// `written`/`unchanged` read against the right verb.
-    pub mode: ExportMode,
-    /// How many skills discovery found.
-    pub checked: usize,
-    /// Check: anything drifted or stale. Build: anything was swapped.
-    pub changed: bool,
-    /// One unit per plugin per root, one per marketplace manifest, plus whatever the
-    /// destination holds that the vault no longer produces, plus the members a
-    /// layout cannot carry. Ordered: the members no root carries first; then roots in
-    /// `claude`, `codex`, `cursor`, `pi` order; within a root, plugins by name, then the
-    /// manifest, then stale paths, then the members that root cannot carry.
-    pub units: Vec<ExportUnit>,
-    /// What the scan and the build have to say about admitted notes, in path
-    /// order.
-    #[serde(default)]
-    pub warnings: Vec<DiscoveryWarning>,
-}
-
-/// One comparable unit of the marketplace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "unit", rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum ExportUnit {
-    /// One plugin directory in one root — its manifest and its skills.
-    Plugin {
-        /// The harness root the plugin sits in.
-        root: String,
-        /// The plugin's name.
-        name: String,
-        /// Member skills admitted to this root.
-        skills: usize,
-        /// Whether the plugin matches what is installed.
-        status: UnitStatus,
-        /// This plugin's members drifted from what is installed here, with
-        /// its own `version` unmoved since — the one-click bump a build
-        /// report can offer alongside `drift`/`written`. `None` for a plugin
-        /// that does not meet the rule, or that carries no `version` to
-        /// compare. See [`VersionBumpSuggestion`].
-        version_bump_suggestion: Option<VersionBumpSuggestion>,
-    },
-    /// One root's marketplace manifest.
-    Manifest {
-        /// The harness root the manifest sits in.
-        root: String,
-        /// Whether the manifest matches what is installed.
-        status: UnitStatus,
-    },
-    /// Present at the destination, absent from the render. `check` reports
-    /// it as drift; `build`'s swap removes it.
-    ///
-    /// `kind` is the difference between losing a whole pack and losing a
-    /// leftover file, which is not a difference a reader should have to
-    /// infer from the path.
-    Stale {
-        /// The harness root the path sits in.
-        root: String,
-        /// The stale path, relative to the destination.
-        path: String,
-        /// What the stale path is.
-        kind: StaleKind,
-    },
-    /// A component the marketplace layout has no place for, named rather than
-    /// dropped.
-    ///
-    /// A pack has a place for skills, and for commands on a root whose
-    /// [`crate::harness::PluginFormat::carries_commands`] is `true`.
-    /// Everything else is named here rather than dropped; what a build must
-    /// not do is leave silently.
-    ///
-    /// `root` is the root that cannot carry it — a command on Codex, say.
-    /// `None` when no root can, as for an agent: the reason is the layout's,
-    /// so it is listed once.
-    NotCarried {
-        /// The root that cannot carry the component, or `None` when no root can.
-        root: Option<String>,
-        /// The component's path in the vault.
-        path: String,
-        /// The component's kind.
-        kind: String,
-    },
-}
-
-/// What a stale path is, which decides how much a reader should care.
-///
-/// The swap removes all three the same way. They are not the same news: a
-/// plugin is a whole pack the marketplace stops carrying, a file is one
-/// leftover, and a directory is a shape the destination kept after its
-/// contents went. Reported separately rather than left to be read off the
-/// path, which only says `plugins/<name>` for the first of them by
-/// coincidence of layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum StaleKind {
-    /// A plugin directory this root no longer carries — one unit for the
-    /// whole tree, never a unit per file inside it.
-    Plugin,
-    /// A file the render does not produce.
-    File,
-    /// A directory holding nothing, invisible to a file comparison.
-    EmptyDir,
-}
-
-/// One unit's outcome. `check` speaks `ok`/`drift`; `build` speaks
-/// `written`/`unchanged` — the same comparison, two verbs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum UnitStatus {
-    /// The unit matches what is installed (`check`).
-    Ok,
-    /// The unit differs from what is installed (`check`).
-    Drift,
-    /// The unit was written (`build`).
-    Written,
-    /// The unit was already up to date (`build`).
-    Unchanged,
-}
-
-impl UnitStatus {
-    /// The wire token, as serialized. Exhaustive here, so a new variant needs its word.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::Drift => "drift",
-            Self::Written => "written",
-            Self::Unchanged => "unchanged",
-        }
-    }
-}
-
-/// The name a skill publishes under: its directory, its frontmatter `name`,
-/// and the name a call to it renders. One function, so the three agree.
-///
-/// # Errors
-///
-/// `refused: published-name-invalid` — a prefixed name the Agent Skills spec does
-/// not admit. Never truncated: a shortened name would not match its calls.
-pub fn published_skill_name(
-    naming: SkillNaming,
-    plugin: &str,
-    skill: &str,
-) -> Result<String, CoreError> {
-    match naming {
-        SkillNaming::HostNamespaced | SkillNaming::Bare => Ok(skill.to_owned()),
-        SkillNaming::PluginPrefixed => {
-            let name = format!("{plugin}-{skill}");
-            match name_refusal(&name, "published skill name") {
-                None => Ok(name),
-                Some(why) => Err(CoreError::refused(
-                    "published-name-invalid",
-                    format!("skill `{skill}` of plugin `{plugin}` cannot publish as {why}"),
-                )),
-            }
-        }
-    }
-}
-
-/// The call one runtime writes for skill `skill` of plugin `plugin`.
-pub fn rendered_skill_call(
-    runtime: RuntimeId,
-    naming: SkillNaming,
-    plugin: &str,
-    skill: &str,
-) -> Result<String, CoreError> {
-    let name = published_skill_name(naming, plugin, skill)?;
-    match naming {
-        SkillNaming::HostNamespaced => checked_skill_call(runtime, Some(plugin), &name),
-        SkillNaming::Bare | SkillNaming::PluginPrefixed => checked_skill_call(runtime, None, &name),
-    }
-}
-
-/// `RuntimeId::skill_call`, with its error as a `skill-call-invalid` refusal.
-fn checked_skill_call(
-    runtime: RuntimeId,
-    namespace: Option<&str>,
-    name: &str,
-) -> Result<String, CoreError> {
-    runtime
-        .skill_call(namespace, name)
-        .map_err(|err| CoreError::refused("skill-call-invalid", err.to_string()))
-}
-
-/// Does `bytes` hold `marker` anywhere?
-fn contains(bytes: &[u8], marker: &str) -> bool {
-    bytes.windows(marker.len()).any(|w| w == marker.as_bytes())
-}
-
-/// Where a build stages and backs up, under the root's own base — created
-/// only when a swap is actually needed, removed when the build ends.
-///
-/// Under the base rather than beside it, because a swap is a rename and a
-/// rename is only atomic within one filesystem: the one directory guaranteed
-/// to share a filesystem with the thing being replaced is the thing's own
-/// parent. It stays invisible to the
-/// diff because [`scan_destination`] reads only the entries a root owns, and
-/// this is never one of them.
-pub(crate) const STAGE_DIR: &str = ".skillwright-stage";
-
 /// The harnesses a build renders under the vault's root file `root`, each
 /// with every path it owns in the marketplace directory. `harnesses` is
-/// [`VaultRequest::harnesses`].
+/// [`BuildOptions::harnesses`].
 ///
 /// So a caller can say what a build is about to replace, before it builds,
 /// without owning a second copy of the roots table or of the harness
@@ -412,68 +138,19 @@ pub(crate) const STAGE_DIR: &str = ".skillwright-stage";
 pub fn owned_paths(
     root: &RootFile,
     harnesses: &BTreeSet<String>,
-) -> Result<Vec<(&'static str, &'static str)>, CoreError> {
-    Ok(paths_of(&built_harnesses(root, harnesses)?))
-}
-
-/// Each of `roots` with every path it owns.
-fn paths_of(roots: &[&'static HarnessProfile]) -> Vec<(&'static str, &'static str)> {
-    roots
-        .iter()
-        .flat_map(|spec| spec.owned_paths().into_iter().map(|path| (spec.name, path)))
-        .collect()
-}
-
-/// Where `root`'s `marketplace.json` sits under a built marketplace, read
-/// from the harness profile. `None` for an unknown root or one that writes no manifest.
-pub fn marketplace_manifest_path(root: &str) -> Option<&'static str> {
-    with_plugin_format()
-        .find(|spec| spec.name == root)
-        .and_then(|spec| spec.format().marketplace_manifest)
-}
-
-/// `root`'s plugin manifest path, relative to a pack's directory. `None` for
-/// an unknown root.
-pub fn plugin_manifest_path(root: &str) -> Option<&'static str> {
-    with_plugin_format()
-        .find(|spec| spec.name == root)
-        .map(|spec| spec.format().plugin_manifest)
-}
-
-/// Where `root`'s packs sit under a built marketplace, one directory per
-/// plugin. `None` for an unknown root.
-pub fn packs_path(root: &str) -> Option<&'static str> {
-    with_plugin_format()
-        .find(|spec| spec.name == root)
-        .map(|spec| spec.format().packs)
+) -> Result<Vec<(Harness, &'static str)>, CoreError> {
+    Ok(built_harnesses(root, harnesses)?
+        .into_iter()
+        .flat_map(|root| root.owned_paths().into_iter().map(move |path| (root, path)))
+        .collect())
 }
 
 /// One marketplace rendered and compared with its output folder, with
 /// nothing written yet.
-pub(crate) struct ExportPlan {
-    out: PathBuf,
+struct ExportPlan {
     report: ExportReport,
-    swapping: Vec<(&'static HarnessProfile, BTreeMap<String, PreviewWrite>)>,
-}
-
-/// A check's report under the write verbs: what matched is unchanged, what
-/// differed was (just) written.
-fn built(mut report: ExportReport) -> ExportReport {
-    for unit in &mut report.units {
-        match unit {
-            ExportUnit::Plugin { status, .. } | ExportUnit::Manifest { status, .. } => {
-                *status = match status {
-                    UnitStatus::Ok | UnitStatus::Unchanged => UnitStatus::Unchanged,
-                    UnitStatus::Drift | UnitStatus::Written => UnitStatus::Written,
-                };
-            }
-            // Neither has a status: one is what a swap removes, the other is
-            // what no layout could take.
-            ExportUnit::Stale { .. } | ExportUnit::NotCarried { .. } => {}
-        }
-    }
-    report.mode = ExportMode::Build;
-    report
+    /// What a build writes; a check has none.
+    swap: Option<Swap>,
 }
 
 /// A build or check of every marketplace in a vault, or of the one named.
@@ -483,9 +160,37 @@ fn built(mut report: ExportReport) -> ExportReport {
 pub struct VaultRequest {
     /// Absolute path to the vault root.
     pub vault_root: PathBuf,
-    /// Which marketplace to build, by folder. `None` builds every one.
-    #[serde(default)]
-    pub marketplace: Option<String>,
+    /// Which marketplace to build, by folder. Absent builds every one.
+    #[serde(default, rename = "marketplace")]
+    pub scope: BuildScope,
+    /// How to build it.
+    #[serde(flatten)]
+    pub options: BuildOptions,
+}
+
+impl VaultRequest {
+    /// A build of every marketplace of the vault at `vault_root`. Set the
+    /// other fields after.
+    pub fn new(vault_root: impl Into<PathBuf>) -> Self {
+        Self {
+            vault_root: vault_root.into(),
+            scope: BuildScope::Vault,
+            options: BuildOptions::default(),
+        }
+    }
+
+    /// A build of the marketplace `name` of the vault at `vault_root`.
+    pub fn for_marketplace(vault_root: impl Into<PathBuf>, name: &str) -> Self {
+        let mut request = Self::new(vault_root);
+        request.scope = BuildScope::Marketplace(name.to_owned());
+        request
+    }
+}
+
+/// How a build or check runs, whatever part of the vault it covers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct BuildOptions {
     /// Which harnesses to build, by name. It replaces the root file's
     /// `build.harnesses` for this run; empty means that list, and with no
     /// list, every harness.
@@ -507,28 +212,14 @@ pub struct VaultRequest {
     pub compare_with: Option<PathBuf>,
 }
 
-impl VaultRequest {
-    /// A build of every marketplace of the vault at `vault_root`. Set the
-    /// other fields after.
-    pub fn new(vault_root: impl Into<PathBuf>) -> Self {
-        Self {
-            vault_root: vault_root.into(),
-            marketplace: None,
-            harnesses: BTreeSet::new(),
-            mode: ExportMode::default(),
-            compare_with: None,
-        }
-    }
-}
-
 /// What [`build_vault`] did, or would do, per marketplace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct VaultReport {
     /// One report per marketplace, in folder order.
     pub marketplaces: Vec<MarketplaceReport>,
-    /// A check's refused marketplaces, in folder order. A build that meets a
-    /// refusal fails whole, so its report holds none.
+    /// The refused marketplaces, in folder order. A build that meets one
+    /// writes nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<MarketplaceRefusal>,
 }
@@ -543,200 +234,201 @@ pub struct MarketplaceReport {
     pub report: ExportReport,
 }
 
-/// A marketplace a check could not plan, in a [`VaultReport`].
+/// A marketplace that could not be planned, in a [`VaultReport`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MarketplaceRefusal {
     /// The marketplace's folder name.
     pub marketplace: String,
-    /// What refused it, as the error reads.
-    pub error: String,
+    /// The refusal's token, or `None` for an error that is not a refusal.
+    pub token: Option<String>,
+    /// What refused it, after the token: [`CoreError::detail`].
+    pub detail: String,
 }
 
-/// Every marketplace of a [`VaultRequest`] planned, with nothing written.
-pub(crate) struct VaultPlan {
-    /// The request's mode.
+impl MarketplaceRefusal {
+    /// What refused it, as [`CoreError::reason`] gives it.
+    pub fn reason(&self) -> String {
+        crate::error::reason(self.token.as_deref(), &self.detail)
+    }
+}
+
+/// [`VaultPlan::outcomes`], the reports and the refusals listed apart.
+impl From<Vec<Result<MarketplaceReport, MarketplaceRefusal>>> for VaultReport {
+    fn from(outcomes: Vec<Result<MarketplaceReport, MarketplaceRefusal>>) -> Self {
+        let (marketplaces, refused): (Vec<_>, Vec<_>) =
+            outcomes.into_iter().partition(Result::is_ok);
+        Self {
+            marketplaces: marketplaces.into_iter().flatten().collect(),
+            refused: refused.into_iter().filter_map(Result::err).collect(),
+        }
+    }
+}
+
+/// Every marketplace of a run planned, with nothing written: what [`plan`]
+/// returns. Read it with [`Self::report`], then write it with
+/// [`Self::commit`].
+pub struct VaultPlan {
     mode: ExportMode,
-    /// Each marketplace with its plan, or what refused it, in folder order.
-    marketplaces: Vec<(VaultMarketplace, Result<ExportPlan, CoreError>)>,
+    /// Each marketplace by name with its plan, or what refused it, in folder
+    /// order.
+    marketplaces: Vec<(String, Result<ExportPlan, CoreError>)>,
 }
 
 impl VaultPlan {
-    /// A check returns every marketplace's report or refusal and writes
-    /// nothing. A build stages every marketplace, then swaps them all in; a
-    /// failed swap rolls back every marketplace already swapped.
+    /// Each marketplace's report, or what refused it, in folder order.
+    pub fn outcomes(&self) -> Vec<Result<MarketplaceReport, MarketplaceRefusal>> {
+        self.marketplaces
+            .iter()
+            .map(|(marketplace, plan)| match plan {
+                Ok(plan) => Ok(MarketplaceReport {
+                    marketplace: marketplace.clone(),
+                    report: plan.report.clone(),
+                }),
+                Err(err) => Err(MarketplaceRefusal {
+                    marketplace: marketplace.clone(),
+                    token: err.token().map(|token| token.to_string()),
+                    detail: err.detail(),
+                }),
+            })
+            .collect()
+    }
+
+    /// [`Self::outcomes`] as a [`VaultReport`].
+    pub fn report(&self) -> VaultReport {
+        self.outcomes().into()
+    }
+
+    /// Writes a build: stages every marketplace, then swaps them all in. A
+    /// failed swap rolls back every marketplace already swapped. A check
+    /// writes nothing.
     ///
     /// # Errors
     ///
     /// A build only: the first marketplace's refusal, with nothing written.
-    /// Then [`CoreError::SwapFailed`] and the I/O errors of the swap.
-    fn write(self, vfs: &dyn Vfs) -> Result<VaultReport, CoreError> {
-        let mut planned = Vec::with_capacity(self.marketplaces.len());
-        let mut refused = Vec::new();
-        for (market, plan) in self.marketplaces {
-            match plan {
-                Ok(plan) => planned.push((market.name, plan)),
-                Err(err) if self.mode == ExportMode::Check => refused.push(MarketplaceRefusal {
-                    marketplace: market.name,
-                    error: err.to_string(),
-                }),
-                Err(err) => return Err(err),
-            }
+    /// `refused: output-changed` when an owned path in a `dist/<m>/` changed
+    /// since [`plan`] read it, with nothing written. Then
+    /// [`CoreError::SwapFailed`] and the I/O errors of the swap.
+    pub fn commit(self, vfs: &dyn Vfs) -> Result<(), CoreError> {
+        if self.mode == ExportMode::Check {
+            return Ok(());
         }
-        if self.mode == ExportMode::Build {
-            let plans: Vec<&ExportPlan> = planned.iter().map(|(_, plan)| plan).collect();
-            commit(vfs, &plans)?;
+        let mut swaps = Vec::with_capacity(self.marketplaces.len());
+        for (_, plan) in self.marketplaces {
+            swaps.extend(plan?.swap);
         }
-        let mode = self.mode;
-        Ok(VaultReport {
-            marketplaces: planned
-                .into_iter()
-                .map(|(marketplace, plan)| MarketplaceReport {
-                    marketplace,
-                    report: match mode {
-                        ExportMode::Build => built(plan.report),
-                        ExportMode::Check => plan.report,
-                    },
-                })
-                .collect(),
-            refused,
-        })
+        commit(vfs, &swaps)
     }
 }
 
-/// Plans every marketplace of the vault, or the one the request names, and
-/// writes nothing. A marketplace that refuses does not stop the others'
-/// plans: a check reports every one.
+/// Plans every marketplace `loaded` covers for `options`, and writes
+/// nothing. The harnesses are resolved and the vault scanned once for all of
+/// them. A marketplace that refuses does not stop the others' plans.
 ///
 /// # Errors
 ///
-/// What [`load_vault`] refuses: the layout, the root file, an unknown
-/// marketplace. `refused: compare-with` for a build that names
-/// `compare_with`, or a request covering several marketplaces that does.
-/// Each marketplace's own refusal is in its entry.
-fn plan_vault(vfs: &dyn Vfs, request: &VaultRequest) -> Result<VaultPlan, CoreError> {
-    if request.mode == ExportMode::Build && request.compare_with.is_some() {
+/// `refused: compare-with` for a build that names `compare_with`, or a
+/// vault of several marketplaces that does. Each marketplace's own refusal
+/// is in its entry; a refused harness name or scan is in every entry.
+pub fn plan(
+    vfs: &dyn Vfs,
+    loaded: &LoadedVault,
+    options: &BuildOptions,
+) -> Result<VaultPlan, CoreError> {
+    if options.mode == ExportMode::Build && options.compare_with.is_some() {
         return Err(CoreError::refused(
-            "compare-with",
+            refusal::COMPARE_WITH,
             "a build always writes `dist/<m>/`; `compare_with` is for a check. Nothing was \
              written",
         ));
     }
-    let loaded = load_vault(vfs, &request.vault_root, request.marketplace.as_deref())?;
-    if request.compare_with.is_some() && loaded.marketplaces.len() > 1 {
+    if options.compare_with.is_some() && loaded.marketplaces.len() > 1 {
         return Err(CoreError::refused(
-            "compare-with",
+            refusal::COMPARE_WITH,
             "`compare_with` names one built marketplace, and this vault holds several; name \
              one with `marketplace`",
         ));
     }
-    // Pass 1 once for every marketplace. A scan that refuses refuses each
-    // marketplace the same way, so `plan_in` repeats it for each.
-    let scan = crate::discover::discover_in(vfs, &loaded.layout).ok();
+    let shared = built_harnesses(&loaded.settings, &options.harnesses).and_then(|roots| {
+        let scan = crate::discover::discover_in(vfs, &loaded.layout)?;
+        Ok((roots, scan))
+    });
     let marketplaces = loaded
         .marketplaces
         .iter()
         .map(|market| {
-            let mut export = ExportRequest::new(loaded.root.clone());
-            export.marketplace = Some(market.name.clone());
-            export.mode = request.mode;
-            export.harnesses.clone_from(&request.harnesses);
-            export.compare_with.clone_from(&request.compare_with);
-            let plan = match &scan {
-                Some(scan) => plan_with(vfs, &loaded.layout, &loaded.settings, scan, &export),
-                None => plan_in(vfs, &loaded.layout, &export),
+            let plan = match &shared {
+                Ok((roots, scan)) => plan_with(vfs, loaded, scan, roots, market, options),
+                Err(err) => Err(err.clone()),
             };
-            (market.clone(), plan)
+            (market.name.clone(), plan)
         })
         .collect();
     Ok(VaultPlan {
-        mode: request.mode,
+        mode: options.mode,
         marketplaces,
     })
 }
 
 /// Builds or checks every marketplace of the vault, or the one the request
-/// names. Every marketplace is planned before any is written. A build writes
-/// every marketplace or none, and a failed swap rolls back every marketplace
-/// already swapped. A check writes nothing, and reports each marketplace
-/// that refused in [`VaultReport::refused`].
+/// names, in one call: [`load_vault`], [`plan`], [`VaultPlan::report`] and
+/// [`VaultPlan::commit`]. A check writes nothing, and reports each
+/// marketplace that refused in [`VaultReport::refused`].
 ///
 /// # Errors
 ///
 /// * What [`load_vault`] refuses: the layout, the root file, an unknown
 ///   marketplace.
-/// * `refused: compare-with`: a build that names
-///   [`VaultRequest::compare_with`], or a request for several marketplaces
-///   that does.
+/// * What [`plan`] refuses: `refused: compare-with`.
 /// * A build only: the first marketplace's refusal, among them
 ///   `refused: empty-marketplace` (no plugin), `unknown-harness` (a harness
 ///   name no harness answers to), `foreign-tree` (output this vault did not
 ///   build) and `path-collision`. Nothing is written.
+/// * A build only: `refused: output-changed` when a `dist/<m>/` changed
+///   between the plan and the write. Nothing is written.
 /// * A build only: [`CoreError::SwapFailed`] and the I/O errors of the swap.
 pub fn build_vault(vfs: &dyn Vfs, request: &VaultRequest) -> Result<VaultReport, CoreError> {
-    plan_vault(vfs, request)?.write(vfs)
+    let loaded = load_vault(vfs, &request.vault_root, &request.scope)?;
+    let plan = plan(vfs, &loaded, &request.options)?;
+    let report = plan.report();
+    plan.commit(vfs)?;
+    Ok(report)
 }
 
-/// Loads, renders and compares one marketplace, and writes nothing.
+/// Loads, renders and compares one marketplace with the harnesses `roots`
+/// and the pass 1 `scan` of `loaded`, and writes nothing.
 ///
 /// # Errors
 ///
-/// * Everything [`crate::model::load::load_in`] refuses, among them
-///   `refused: empty-marketplace` (no plugin), `ambiguous-marketplace` (the
-///   vault holds several and none was named), `unknown-marketplace` and
-///   `path-collision`.
-/// * `refused: unknown-harness` — a harness name no harness answers to.
+/// * Everything [`crate::model::load::load_for`] refuses, among them
+///   `refused: empty-marketplace` (no plugin) and `path-collision`.
 /// * `refused: foreign-tree` — output this vault did not build.
-pub(crate) fn plan_in(
-    vfs: &dyn Vfs,
-    layout: &Layout,
-    request: &ExportRequest,
-) -> Result<ExportPlan, CoreError> {
-    let root = read_root_file(vfs, &layout.root)?;
-    // Which harnesses this build renders, before the notes are read.
-    built_harnesses(&root, &request.harnesses)?;
-    let scan = crate::discover::discover_in(vfs, layout)?;
-    plan_with(vfs, layout, &root, &scan, request)
-}
-
-/// [`plan_in`] with the root file read and pass 1 done: `scan` is
-/// [`crate::discover::discover_in`] over `layout`.
 fn plan_with(
     vfs: &dyn Vfs,
-    layout: &Layout,
-    root: &RootFile,
+    loaded: &LoadedVault,
     scan: &DiscoveryReport,
-    request: &ExportRequest,
+    roots: &[Harness],
+    market: &VaultMarketplace,
+    options: &BuildOptions,
 ) -> Result<ExportPlan, CoreError> {
-    let roots = built_harnesses(root, &request.harnesses)?;
-
+    let out = match &options.compare_with {
+        Some(path) => normalize(path),
+        None => market.dist.clone(),
+    };
+    let scope = BuildScope::Marketplace(market.name.clone());
+    let defaults = &loaded.settings.defaults;
     // Load once, for every harness this build renders: the marketplace
     // chosen and validated, every body resolved. Everything a build refuses
     // before it renders, it refuses here.
-    let market = load_for(
-        vfs,
-        layout,
-        scan,
-        request.marketplace.as_deref(),
-        &roots,
-        &root.defaults,
-    )?;
+    let market = load_for(vfs, &loaded.layout, scan, &scope, roots, defaults)?;
     let warnings = market.warnings.clone();
-    let out = match &request.compare_with {
-        Some(path) => normalize(path),
-        None => crate::paths::dist_dir(&normalize(&request.vault_root), &market.folder),
-    };
 
     // One tree per harness, translated from the one model, at the final
     // destination paths. Both modes read this and nothing else; `build`
     // even writes from it.
-    let mut rendered: Vec<BTreeMap<String, PreviewWrite>> = Vec::with_capacity(roots.len());
-    let mut translators: Vec<&dyn HarnessTranslator> = Vec::with_capacity(roots.len());
-    for spec in &roots {
-        let translator = translator_for(spec.name).expect("every harness translates");
-        let tree = translator.translate(&market)?;
-        rendered.push(tree.files);
-        translators.push(translator);
+    let mut rendered = Vec::with_capacity(roots.len());
+    for &spec in roots {
+        rendered.push(Translator(spec).translate(&market)?.files);
     }
 
     // The components no root could take, listed once rather than per root:
@@ -747,687 +439,94 @@ fn plan_with(
         .iter()
         .map(|c| ExportUnit::NotCarried {
             root: None,
-            path: c.path.clone(),
-            kind: c.kind.as_str().to_owned(),
+            path: c.path().to_owned(),
+            kind: c.kind(),
         })
         .collect();
-    let mut to_swap: Vec<usize> = Vec::new();
-    for (index, spec) in roots.iter().enumerate() {
-        let admitted = admitted_plugins(translators[index], &market);
-        let diff = diff_root(vfs, &out, spec, &admitted, &rendered[index], &market.config)?;
-        // The swap replaces this root's owned paths. Holding work this build
-        // did not produce, they are far likelier to be a misconfiguration
-        // than an invitation. A rebuild is told from a stranger by the rule
-        // in [`DestTree::built_here`]. Refused on `check` too: it exists to
-        // say what a build would do.
-        if diff.foreign {
-            return Err(CoreError::refused(
-                "foreign-tree",
-                format!(
-                    "{} already holds `{}`, and it holds files this build does not produce \
-                     (and none carries this tool's generated-file marker): rendering `{}` here \
-                     would replace it wholesale. Move it aside. Nothing was written",
-                    out.display(),
-                    spec.owned_paths().join("` and `"),
-                    spec.name,
-                ),
-            ));
+    // A check never commits, so it has no swap and takes no snapshot. A
+    // build's is taken before the comparison, so `commit` sees a change made
+    // after it.
+    let mut swap = match options.mode {
+        ExportMode::Check => None,
+        ExportMode::Build => {
+            let all_owned = roots.iter().flat_map(|spec| spec.owned_paths()).collect();
+            Some(Swap {
+                seen: Snapshot::take(vfs, &out, all_owned)?,
+                base: out.clone(),
+                owned: Vec::new(),
+                files: BTreeMap::new(),
+            })
         }
-        units.extend(diff.units);
-        let mut uncarried: Vec<&Component> = market
-            .plugins
-            .values()
-            .flat_map(|plugin| &plugin.commands)
-            .filter(|c| !kind_carried(&c.discovered, spec))
-            .collect();
-        uncarried.sort_by(|a, b| a.path.cmp(&b.path));
-        units.extend(uncarried.into_iter().map(|c| ExportUnit::NotCarried {
-            root: Some(spec.name.to_owned()),
-            path: c.path.clone(),
-            kind: c.kind.as_str().to_owned(),
-        }));
-        if !diff.equal {
-            to_swap.push(index);
-        }
-    }
-    let changed = !to_swap.is_empty();
-    let mut swapping = Vec::with_capacity(to_swap.len());
-    let mut rendered: Vec<Option<BTreeMap<String, PreviewWrite>>> =
-        rendered.into_iter().map(Some).collect();
-    for index in to_swap {
-        if let Some(files) = rendered[index].take() {
-            swapping.push((roots[index], files));
+    };
+    let mut changed = false;
+    for (&spec, files) in roots.iter().zip(rendered) {
+        let (root_units, equal) = compare_root(vfs, &out, spec, &market, &files)?;
+        units.extend(root_units);
+        if !equal {
+            changed = true;
+            if let Some(swap) = &mut swap {
+                swap.owned.extend(spec.owned_paths());
+                swap.files.extend(files);
+            }
         }
     }
     Ok(ExportPlan {
-        out,
         report: ExportReport {
-            mode: ExportMode::Check,
+            mode: options.mode,
             checked: market.checked,
             changed,
             units,
             warnings,
         },
-        swapping,
+        swap,
     })
 }
 
-// --- Comparison --------------------------------------------------------------
-
-/// One root's comparison: equality across what it owns (the swap's grain) and
-/// the per-unit stories a report tells about it.
-struct RootDiff {
-    equal: bool,
-    units: Vec<ExportUnit>,
-    /// What this root owns is already there, and none of it is this build's
-    /// — so it was put there by someone else. See [`DestTree::built_here`].
-    foreign: bool,
-}
-
-/// What the destination root actually holds.
-#[derive(Default)]
-struct DestState {
-    /// Root-relative file paths → is-symlink. A symlink never matches: the
-    /// render emits bytes, and a link that reads the same resolves elsewhere.
-    files: BTreeMap<String, bool>,
-    /// Directories holding nothing — invisible to a file diff, removed by the
-    /// swap, so the report has to carry them.
-    empty_dirs: Vec<String>,
-    /// Immediate directories under the packs folder, for the stale-plugin
-    /// sweep.
-    plugin_dirs: Vec<String>,
-}
-
-/// Reads `base`, but only the paths this harness owns, never the whole
-/// directory: what the swap would replace is exactly what the report may call
-/// stale, and `dist/<m>/` may hold files of its own beside the packs.
-fn scan_destination(
-    vfs: &dyn Vfs,
-    base: &Path,
-    spec: &HarnessProfile,
-) -> Result<DestState, CoreError> {
-    let mut state = DestState::default();
-    for owned in spec.owned_paths() {
-        // A link or a file above an owned path is recorded and goes no
-        // further: a swap through it would land somewhere else, or fail.
-        if let Some((blocker, is_link)) = blocked_above(vfs, base, owned) {
-            state.files.insert(blocker, is_link);
-            continue;
-        }
-        let path = base.join(owned);
-        // A symlink AT an owned path is one unmatched path, never descended
-        // into — the same rule `walk_destination` applies further down.
-        if vfs.is_symlink(&path) {
-            state.files.insert(owned.to_owned(), true);
-        } else if !vfs.exists(&path) {
-            continue;
-        } else if vfs.read_dir(&path).is_err() {
-            // A file: a manifest, or something where the render wants a folder.
-            state.files.insert(owned.to_owned(), false);
-        } else {
-            walk_destination(vfs, base, &path, &mut state)?;
-        }
-    }
-    let packs = base.join(spec.format().packs);
-    if vfs.exists(&packs) {
-        let mut entries = vfs.read_dir(&packs)?;
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        state.plugin_dirs = entries
-            .into_iter()
-            .filter(|entry| entry.is_dir && !vfs.is_symlink(&packs.join(&entry.name)))
-            .map(|entry| entry.name)
-            .collect();
-    }
-    Ok(state)
-}
-
-/// The first folder on the way to `owned` that is a link or not a folder, with
-/// whether it is a link.
-fn blocked_above(vfs: &dyn Vfs, base: &Path, owned: &str) -> Option<(String, bool)> {
-    let parent = Path::new(owned).parent()?;
-    let mut ancestors: Vec<&Path> = parent
-        .ancestors()
-        .filter(|path| !path.as_os_str().is_empty())
-        .collect();
-    ancestors.reverse();
-    ancestors.into_iter().find_map(|relative| {
-        let path = base.join(relative);
-        let is_link = vfs.is_symlink(&path);
-        (is_link || (vfs.exists(&path) && vfs.read_dir(&path).is_err()))
-            .then(|| (forward_slashed(relative), is_link))
-    })
-}
-
-fn walk_destination(
-    vfs: &dyn Vfs,
-    base: &Path,
-    dir: &Path,
-    state: &mut DestState,
-) -> Result<(), CoreError> {
-    let mut entries = vfs.read_dir(dir)?;
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    if entries.is_empty() && dir != base {
-        let relative = dir.strip_prefix(base).unwrap_or(dir);
-        state.empty_dirs.push(forward_slashed(relative));
-        return Ok(());
-    }
-    for entry in entries {
-        let path = dir.join(&entry.name);
-        let relative = path.strip_prefix(base).unwrap_or(&path);
-        if vfs.is_symlink(&path) {
-            // The link itself, wherever it points — a symlinked directory is
-            // never descended into, so it records as one unmatched entry.
-            state.files.insert(forward_slashed(relative), true);
-        } else if entry.is_dir {
-            walk_destination(vfs, base, &path, state)?;
-        } else {
-            state.files.insert(forward_slashed(relative), false);
-        }
-    }
-    Ok(())
-}
-
-/// One root's destination, scanned once, with the byte-and-bit comparison
-/// every caller shares.
+/// One root's units against `out`, and whether what it owns there already
+/// equals `rendered`.
 ///
-/// The comparison lives here rather than in a closure per caller because two
-/// callers ask it: the swap, which wants one boolean about all a root owns,
-/// and the report, which wants a story per plugin. Read off one scan and one
-/// `matches`, they cannot disagree.
-struct DestTree<'v> {
-    vfs: &'v dyn Vfs,
-    base: PathBuf,
-    state: DestState,
-}
-
-impl<'v> DestTree<'v> {
-    fn scan(vfs: &'v dyn Vfs, base: PathBuf, spec: &HarnessProfile) -> Result<Self, CoreError> {
-        let state = scan_destination(vfs, &base, spec)?;
-        Ok(Self { vfs, base, state })
-    }
-
-    /// Does the destination hold exactly this rendered file — a real file
-    /// rather than a symlink that happens to read the same, the same bytes,
-    /// and the same execute bit?
-    fn matches(&self, relative: &str, write: &PreviewWrite) -> bool {
-        if self.state.files.get(relative) != Some(&false) {
-            return false;
-        }
-        let path = self.base.join(Path::new(relative));
-        self.vfs
-            .read_file(&path)
-            .is_ok_and(|bytes| bytes == write.bytes)
-            && self.vfs.is_executable(&path) == write.executable
-    }
-
-    /// The render and the destination bucketed against each other, once.
-    fn compare(&self, rendered: &BTreeMap<String, PreviewWrite>) -> FileSets {
-        let mut sets = FileSets::default();
-        for (relative, write) in rendered {
-            let bucket = if self.matches(relative, write) {
-                &mut sets.same
-            } else {
-                &mut sets.differs
-            };
-            bucket.insert(relative.clone());
-        }
-        sets.extra = self
-            .state
-            .files
-            .keys()
-            .filter(|relative| !rendered.contains_key(*relative) && !is_os_file(relative))
-            .cloned()
-            .collect();
-        sets
-    }
-
-    /// Did a previous build of this vault write what this root owns here?
-    ///
-    /// [`GENERATED_MARKER`] is the one thing here that only this crate
-    /// writes. Every emitted skill body opens with it, so packs this vault
-    /// built carry it and packs someone wrote by hand do not.
-    ///
-    /// A commands-only plugin leaves no marker in the harnesses that carry no
-    /// commands, so the second clause also accepts a destination holding
-    /// nothing but paths this render produces. It also answers for nothing
-    /// being here at all.
-    fn built_here(&self, rendered: &BTreeMap<String, PreviewWrite>) -> bool {
-        let mut files = self.state.files.keys().filter(|file| !is_os_file(file));
-        files.clone().any(|relative| self.carries_marker(relative))
-            || files.all(|relative| rendered.contains_key(relative))
-    }
-
-    /// Does this installed file carry the provenance marker? Read lazily and short-circuited by
-    /// the `any` above, so an ordinary rebuild stops at the first skill it
-    /// finds.
-    fn carries_marker(&self, relative: &str) -> bool {
-        self.read(relative)
-            .is_some_and(|bytes| contains(&bytes, GENERATED_MARKER))
-    }
-
-    /// One installed file's bytes, for the report alone. The comparison
-    /// never needs them — `matches` has already answered.
-    fn read(&self, relative: &str) -> Option<Vec<u8>> {
-        self.vfs
-            .read_file(&self.base.join(Path::new(relative)))
-            .ok()
-    }
-}
-
-/// Every path either tree holds, bucketed once: `same` and `differs`
-/// partition the render, and `extra` is what the destination holds beyond it.
-#[derive(Default)]
-struct FileSets {
-    same: BTreeSet<String>,
-    differs: BTreeSet<String>,
-    extra: BTreeSet<String>,
-}
-
-/// The swap's own question: is what this root owns exactly the render?
+/// # Errors
 ///
-/// Every rendered file matched, nothing else present, no empty directory.
-/// Given every rendered path matched, the destination holds all of them, so
-/// "the destination holds no more files than the render" is exactly `extra`
-/// being empty.
-fn root_is_equal(sets: &FileSets, dest: &DestTree<'_>) -> bool {
-    sets.differs.is_empty() && sets.extra.is_empty() && dest.state.empty_dirs.is_empty()
-}
-
-/// One carried plugin's share of the comparison.
-#[derive(Default)]
-struct PluginSlice<'a> {
-    differs: Vec<&'a str>,
-    extra: Vec<&'a str>,
-    /// An empty directory inside this plugin's tree — invisible to a file
-    /// comparison, removed by the swap, so it drifts the plugin holding it.
-    dirty: bool,
-}
-
-/// Which plugins this root carries, and how many skills each contributes.
-///
-/// Admission folds all three kinds through the translator's own `admits` —
-/// the same call, so the diff cannot admit a plugin the render left out. The
-/// count stays skills-only because that is what [`ExportUnit::Plugin`]'s
-/// `skills` reports.
-fn admitted_plugins<'m>(
-    translator: &dyn HarnessTranslator,
-    market: &'m Marketplace,
-) -> BTreeMap<&'m str, usize> {
-    market
-        .plugins
-        .iter()
-        .filter_map(|(name, plugin)| {
-            let carried = plugin.carried_by(|c| translator.admits(c));
-            let skills = plugin
-                .skills
-                .iter()
-                .filter(|c| translator.admits(c))
-                .count();
-            carried.then_some((name.as_str(), skills))
-        })
-        .collect()
-}
-
-/// The report's side of the comparison: one unit per carried plugin, then
-/// this root's manifest, then whatever the destination holds that no unit
-/// already speaks for.
-///
-/// `rendered` is still needed beside `sets`, for one rule: an empty
-/// directory is suppressed when the render owns files beneath it, and that
-/// is a prefix query rather than a set membership.
-fn describe_root(
-    dest: &DestTree<'_>,
-    spec: &HarnessProfile,
-    admitted: &BTreeMap<&str, usize>,
-    rendered: &BTreeMap<String, PreviewWrite>,
-    sets: &FileSets,
-    config: &MarketplaceConfig,
-) -> Vec<ExportUnit> {
-    let packs = spec.format().packs;
-    // A destination plugin directory this root no longer carries. It is one
-    // unit, and its files are never reported on their own: the swap removes
-    // the directory whole, and a line per file inside it would say the same
-    // thing many times.
-    let stale_plugins: BTreeSet<&str> = dest
-        .state
-        .plugin_dirs
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !admitted.contains_key(name))
-        .collect();
-
-    // Bucket what carries a story by the plugin that owns it. Membership is
-    // decided against the two NAME sets, never by path shape alone: a
-    // symlinked plugin directory is absent from `plugin_dirs` and present
-    // among the files, so it is neither carried nor stale, and falls to the
-    // loose pile like any other stray.
-    let mut slices: BTreeMap<&str, PluginSlice> = BTreeMap::new();
-    let mut loose: Vec<&str> = Vec::new();
-    for relative in &sets.extra {
-        match HarnessProfile::split_pack(packs, relative) {
-            Some((name, tail)) if admitted.contains_key(name) && !tail.is_empty() => {
-                slices.entry(name).or_default().extra.push(relative);
-            }
-            Some((name, _)) if stale_plugins.contains(name) => {}
-            _ => loose.push(relative),
-        }
-    }
-    for relative in &sets.differs {
-        if let Some((name, tail)) = HarnessProfile::split_pack(packs, relative)
-            && !tail.is_empty()
-            && admitted.contains_key(name)
-        {
-            slices.entry(name).or_default().differs.push(relative);
-        }
-    }
-
-    // Empty directories, in the one order that keeps each to a single story:
-    // inside a carried plugin it drifts that plugin; inside a stale one that
-    // plugin's unit already speaks for it; where the render owns files
-    // beneath it the owning unit reports the gap; otherwise it is stale on
-    // its own.
-    let mut stale_paths: Vec<(String, StaleKind)> = Vec::new();
-    for dir in &dest.state.empty_dirs {
-        match HarnessProfile::split_pack(packs, dir) {
-            Some((name, tail)) if admitted.contains_key(name) && !tail.is_empty() => {
-                slices.entry(name).or_default().dirty = true;
-            }
-            Some((name, _)) if stale_plugins.contains(name) => {}
-            _ if rendered.keys().any(|k| k.starts_with(&format!("{dir}/"))) => {}
-            _ => stale_paths.push((dir.clone(), StaleKind::EmptyDir)),
-        }
-    }
-
-    let mut units = Vec::new();
-    for (plugin, skills) in admitted {
-        let slice = slices.get(plugin);
-        let ok = slice.is_none_or(|s| s.differs.is_empty() && s.extra.is_empty() && !s.dirty);
-        units.push(ExportUnit::Plugin {
-            root: spec.name.to_owned(),
-            name: (*plugin).to_owned(),
-            skills: *skills,
-            status: if ok {
-                UnitStatus::Ok
-            } else {
-                UnitStatus::Drift
-            },
-            version_bump_suggestion: plugin_version_bump(
-                dest, spec, plugin, rendered, slice, config,
-            ),
-        });
-    }
-
-    if let Some(manifest) = spec.format().marketplace_manifest {
-        units.push(ExportUnit::Manifest {
-            root: spec.name.to_owned(),
-            status: if sets.same.contains(manifest) {
-                UnitStatus::Ok
-            } else {
-                UnitStatus::Drift
-            },
-        });
-    }
-
-    for name in &stale_plugins {
-        units.push(ExportUnit::Stale {
-            root: spec.name.to_owned(),
-            path: format!("{packs}/{name}"),
-            kind: StaleKind::Plugin,
-        });
-    }
-    stale_paths.extend(
-        loose
-            .into_iter()
-            .map(|path| (path.to_owned(), StaleKind::File)),
-    );
-    stale_paths.sort_by(|a, b| a.0.cmp(&b.0));
-    stale_paths.dedup_by(|a, b| a.0 == b.0);
-    for (path, kind) in stale_paths {
-        units.push(ExportUnit::Stale {
-            root: spec.name.to_owned(),
-            path,
-            kind,
-        });
-    }
-    units
-}
-
-/// The version-bump signal for one plugin at one root: its MEMBER files
-/// drifted, and the installed pack manifest still carries the version the
-/// vault currently declares.
-///
-/// `None` when the plugin's note carries no `version`, or when nothing
-/// among its members actually changed — the pack manifest can drift on its
-/// own (a description, an author) without a member having moved, and that is
-/// not this rule. The tail of the rule, the one that reads the installed
-/// manifest back, is [`crate::status::version_bump_if_unmoved`].
-fn plugin_version_bump(
-    dest: &DestTree<'_>,
-    spec: &HarnessProfile,
-    plugin: &str,
-    rendered: &BTreeMap<String, PreviewWrite>,
-    slice: Option<&PluginSlice<'_>>,
-    config: &MarketplaceConfig,
-) -> Option<VersionBumpSuggestion> {
-    let current_version = overrides_for(config, plugin).and_then(|o| o.identity.version.clone())?;
-    let manifest_key = format!(
-        "{}/{plugin}/{}",
-        spec.format().packs,
-        spec.format().plugin_manifest
-    );
-    if !rendered.contains_key(&manifest_key) {
-        return None;
-    }
-    // Members changed when a rendered member did not match, or when the
-    // destination holds a member the render does not.
-    let slice = slice?;
-    let members_changed =
-        slice.differs.iter().any(|p| *p != manifest_key) || !slice.extra.is_empty();
-    if !members_changed {
-        return None;
-    }
-    version_bump_if_unmoved(dest.read(&manifest_key).as_deref(), current_version)
-}
-
-/// One root's comparison, both answers from one reading of the destination.
-///
-/// The two halves are computed side by side here, and nowhere else, because
-/// `check` promises its verdict is `build`'s: a report saying `drift` while
-/// the swap sees an equal tree, or the reverse, is the one way this file
-/// could lie.
-fn diff_root(
+/// `refused: foreign-tree` — output this vault did not build.
+fn compare_root(
     vfs: &dyn Vfs,
     out: &Path,
-    spec: &HarnessProfile,
-    admitted: &BTreeMap<&str, usize>,
+    spec: Harness,
+    market: &Marketplace,
     rendered: &BTreeMap<String, PreviewWrite>,
-    config: &MarketplaceConfig,
-) -> Result<RootDiff, CoreError> {
-    let dest = DestTree::scan(vfs, out.to_path_buf(), spec)?;
-    let sets = dest.compare(rendered);
-    Ok(RootDiff {
-        equal: root_is_equal(&sets, &dest),
-        units: describe_root(&dest, spec, admitted, rendered, &sets, config),
-        foreign: !dest.built_here(rendered),
-    })
-}
-
-/// Stages every plan's drifted trees, then swaps them all into place. A plan
-/// with nothing drifted is skipped. A failed swap rolls back every path
-/// already swapped, in every plan's folder.
-fn commit(vfs: &dyn Vfs, plans: &[&ExportPlan]) -> Result<(), CoreError> {
-    let plans: Vec<&ExportPlan> = plans
-        .iter()
-        .copied()
-        .filter(|plan| !plan.swapping.is_empty())
+) -> Result<(Vec<ExportUnit>, bool), CoreError> {
+    let admitted = admitted_plugins(Translator(spec), market);
+    let diff = diff_root(vfs, out, spec, &admitted, rendered, &market.config)?;
+    // The swap replaces this root's owned paths wholesale, and files there
+    // this build did not produce are likelier a misconfiguration than output
+    // to overwrite. `DestTree::built_here` tells an earlier build from them.
+    // `check` refuses too, since it reports what a build would do.
+    if diff.foreign {
+        return Err(CoreError::refused(
+            refusal::FOREIGN_TREE,
+            format!(
+                "{} already holds `{}`, and it holds files this build does not produce \
+                 (and none carries this tool's generated-file marker): rendering `{spec}` here \
+                 would replace it wholesale. Move it aside. Nothing was written",
+                out.display(),
+                spec.owned_paths().join("` and `"),
+            ),
+        ));
+    }
+    let mut units = diff.units;
+    let mut uncarried: Vec<&Component> = market
+        .plugins
+        .values()
+        .flat_map(|plugin| &plugin.commands)
+        .filter(|c| !spec.format().carries(c.kind()))
         .collect();
-    let stages: Vec<PathBuf> = plans.iter().map(|plan| plan.out.join(STAGE_DIR)).collect();
-    for (plan, stage) in plans.iter().zip(&stages) {
-        if let Err(error) = stage_plan(vfs, plan, stage) {
-            for stage in &stages {
-                let _ = vfs.remove(stage);
-            }
-            return Err(error);
-        }
-    }
-
-    // Every completed swap, by plan: its destination and its backup.
-    let mut swapped: Vec<(usize, PathBuf, PathBuf)> = Vec::new();
-    for (index, (plan, stage)) in plans.iter().zip(&stages).enumerate() {
-        let entries = plan
-            .swapping
-            .iter()
-            .flat_map(|(spec, _)| spec.owned_paths());
-        for entry in entries {
-            let dest = plan.out.join(entry);
-            let staged = stage.join("new").join(entry);
-            let saved = stage.join("backup").join(entry);
-            let staged = vfs.exists(&staged).then_some(staged);
-            // Nothing here and nothing to put here: a root that renders nothing.
-            if staged.is_none() && !vfs.exists(&dest) {
-                continue;
-            }
-            for path in [&saved, &dest] {
-                if let Some(parent) = path.parent() {
-                    vfs.create_dir_all(parent)?;
-                }
-            }
-            if let Err(error) = swap_one(vfs, &dest, &saved, staged.as_deref()) {
-                // Everything the rollback could not put back, the failing path
-                // included: `swap_one` restores its own backup best-effort, and
-                // this is the check on whether it managed.
-                let mut unrestored: Vec<PathBuf> = Vec::new();
-                if !vfs.exists(&dest) && vfs.exists(&saved) {
-                    unrestored.push(dest.clone());
-                }
-                if let Err(failed) = roll_back(vfs, &swapped) {
-                    unrestored.push(failed);
-                }
-                let mut message = format!(
-                    "swapping `{entry}` into {}: {error}; everything already swapped was rolled \
-                     back and the destination is as it was",
-                    plan.out.display()
-                );
-                if unrestored.is_empty() {
-                    for stage in &stages {
-                        let _ = vfs.remove(stage);
-                    }
-                } else {
-                    // The one state this function cannot leave clean: name what
-                    // was not restored and keep its backup instead of deleting it.
-                    let names: Vec<String> =
-                        unrestored.iter().map(|p| p.display().to_string()).collect();
-                    let backups: Vec<String> = stages
-                        .iter()
-                        .map(|stage| stage.join("backup"))
-                        .filter(|backup| {
-                            unrestored.iter().any(|p| {
-                                backup
-                                    .parent()
-                                    .and_then(Path::parent)
-                                    .is_some_and(|out| p.starts_with(out))
-                            })
-                        })
-                        .map(|backup| backup.display().to_string())
-                        .collect();
-                    message.push_str(&format!(
-                        " — except {}, whose rollback failed; the backup survives under {}",
-                        names.join(", "),
-                        backups.join(", ")
-                    ));
-                }
-                return Err(CoreError::SwapFailed(message));
-            }
-            swapped.push((index, dest, saved));
-        }
-    }
-    for (index, dest, _) in &swapped {
-        remove_emptied_folders(vfs, &plans[*index].out, dest)?;
-    }
-    for stage in &stages {
-        vfs.remove(stage)?;
-    }
-    Ok(())
-}
-
-/// Writes `plan`'s drifted trees under `<stage>/new/`.
-fn stage_plan(vfs: &dyn Vfs, plan: &ExportPlan, stage: &Path) -> Result<(), CoreError> {
-    // A stage left by a crashed run is dead weight; a fresh build owns the
-    // path.
-    if vfs.exists(stage) {
-        vfs.remove(stage)?;
-    }
-    vfs.create_dir_all(&stage.join("backup"))?;
-    vfs.create_dir_all(&plan.out)?;
-    for (_, rendered) in &plan.swapping {
-        for (relative, write) in rendered {
-            let path = stage.join("new").join(Path::new(relative));
-            if let Some(parent) = path.parent() {
-                vfs.create_dir_all(parent)?;
-            }
-            vfs.write_file(&path, &write.bytes)?;
-            if write.executable {
-                vfs.set_executable(&path, true)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Removes the folders above a swapped-out `path` that it left empty, up to
-/// `out`. A swap that kept the path leaves them all in place.
-fn remove_emptied_folders(vfs: &dyn Vfs, out: &Path, path: &Path) -> Result<(), CoreError> {
-    if vfs.exists(path) {
-        return Ok(());
-    }
-    for folder in path.ancestors().skip(1) {
-        if folder == out || !vfs.read_dir(folder)?.is_empty() {
-            break;
-        }
-        vfs.remove(folder)?;
-    }
-    Ok(())
-}
-
-/// One path's swap: the live entry aside, the staged entry in. On failure its
-/// own backup is restored before the error surfaces, so the caller only ever
-/// rolls back *completed* swaps.
-fn swap_one(
-    vfs: &dyn Vfs,
-    dest: &Path,
-    saved: &Path,
-    staged: Option<&Path>,
-) -> Result<(), CoreError> {
-    if vfs.exists(dest) {
-        vfs.rename(dest, saved)?;
-    }
-    // Nothing staged is not nothing happening: the entry was owned, it is
-    // backed up, and leaving it unrestored is how what the vault no longer
-    // produces goes away.
-    let Some(staged) = staged else {
-        return Ok(());
-    };
-    if let Err(error) = vfs.rename(staged, dest) {
-        if vfs.exists(saved) && !vfs.exists(dest) {
-            let _ = vfs.rename(saved, dest);
-        }
-        return Err(error.into());
-    }
-    Ok(())
-}
-
-/// Unwinds completed swaps, newest first. `Err` names the first destination
-/// whose restore failed; its backup is deliberately left in place.
-fn roll_back(vfs: &dyn Vfs, swapped: &[(usize, PathBuf, PathBuf)]) -> Result<(), PathBuf> {
-    for (_, dest, saved) in swapped.iter().rev() {
-        if vfs.exists(dest) && vfs.remove(dest).is_err() {
-            return Err(dest.clone());
-        }
-        if vfs.exists(saved) && vfs.rename(saved, dest).is_err() {
-            return Err(dest.clone());
-        }
-    }
-    Ok(())
+    uncarried.sort_by(|a, b| a.path().cmp(b.path()));
+    units.extend(uncarried.into_iter().map(|c| ExportUnit::NotCarried {
+        root: Some(spec),
+        path: c.path().to_owned(),
+        kind: c.kind(),
+    }));
+    Ok((units, diff.equal))
 }
 
 #[cfg(test)]
@@ -1435,20 +534,23 @@ mod tests {
     use std::cell::Cell;
 
     /// One marketplace's build or check, as `build_vault` runs it.
-    fn export_skills(vfs: &dyn Vfs, request: &ExportRequest) -> Result<ExportReport, CoreError> {
-        let layout = crate::layout::read_layout(vfs, &normalize(&request.vault_root))?;
-        let plan = plan_in(vfs, &layout, request)?;
-        if request.mode == ExportMode::Check {
-            return Ok(plan.report);
-        }
-        commit(vfs, &[&plan])?;
-        Ok(built(plan.report))
+    fn export_skills(vfs: &dyn Vfs, request: &VaultRequest) -> Result<ExportReport, CoreError> {
+        let loaded = load_vault(vfs, &request.vault_root, &request.scope)?;
+        let planned = plan(vfs, &loaded, &request.options)?
+            .marketplaces
+            .remove(0)
+            .1?;
+        // A check has no swap, so this writes nothing.
+        commit(vfs, planned.swap.as_slice())?;
+        Ok(planned.report)
     }
 
     use serde_json::json;
 
     use super::*;
-    use crate::discover::MISSING_DESCRIPTION_REASON;
+    use crate::frontmatter::{ContainerIdentity, EntityKind};
+    use crate::harness::translator::GENERATED_MARKER;
+    use crate::refusal;
     use crate::vfs::{MemVfs, NativeVfs};
 
     /// Writes `content` at `path`. For a path under a `marketplaces/` folder it
@@ -1516,9 +618,15 @@ mod tests {
         vfs
     }
 
-    fn request(mode: ExportMode) -> ExportRequest {
-        let mut value = ExportRequest::new("/vault");
-        value.mode = mode;
+    fn request(mode: ExportMode) -> VaultRequest {
+        let mut value = VaultRequest::new("/vault");
+        value.options.mode = mode;
+        value
+    }
+
+    fn request_for(marketplace: &str, mode: ExportMode) -> VaultRequest {
+        let mut value = VaultRequest::for_marketplace("/vault", marketplace);
+        value.options.mode = mode;
         value
     }
 
@@ -1586,13 +694,13 @@ mod tests {
                 ExportUnit::Plugin {
                     root,
                     name,
-                    status: UnitStatus::Drift | UnitStatus::Written,
+                    status: UnitStatus::Differs,
                     ..
-                } => Some((root.clone(), name.clone())),
+                } => Some((root.to_string(), name.clone())),
                 ExportUnit::Manifest {
                     root,
-                    status: UnitStatus::Drift | UnitStatus::Written,
-                } => Some((root.clone(), "marketplace.json".to_owned())),
+                    status: UnitStatus::Differs,
+                } => Some((root.to_string(), "marketplace.json".to_owned())),
                 _ => None,
             })
             .collect()
@@ -1603,7 +711,9 @@ mod tests {
             .units
             .iter()
             .filter_map(|unit| match unit {
-                ExportUnit::Stale { root, path, kind } => Some((root.clone(), path.clone(), *kind)),
+                ExportUnit::Stale { root, path, kind } => {
+                    Some((root.to_string(), path.clone(), *kind))
+                }
                 _ => None,
             })
             .collect()
@@ -1619,7 +729,7 @@ mod tests {
                     name: n,
                     status,
                     ..
-                } if r == root && n == name => Some(*status),
+                } if r.as_str() == root && n == name => Some(*status),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no plugin unit for {root}/{name}: {report:?}"))
@@ -1639,7 +749,7 @@ mod tests {
                     name: n,
                     version_bump_suggestion,
                     ..
-                } if r == root && n == name => Some(version_bump_suggestion.clone()),
+                } if r.as_str() == root && n == name => Some(version_bump_suggestion.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no plugin unit for {root}/{name}: {report:?}"))
@@ -1710,11 +820,11 @@ mod tests {
         // Each root counts both of git-tools' skills.
         let git_claude = report.units.iter().any(|u| {
             matches!(u, ExportUnit::Plugin { root, name, skills, .. }
-                if root == "claude" && name == "git-tools" && *skills == 2)
+                if *root == Harness::Claude && name == "git-tools" && *skills == 2)
         });
         let git_codex = report.units.iter().any(|u| {
             matches!(u, ExportUnit::Plugin { root, name, skills, .. }
-                if root == "codex" && name == "git-tools" && *skills == 2)
+                if *root == Harness::Codex && name == "git-tools" && *skills == 2)
         });
         assert!(git_claude && git_codex, "{report:?}");
     }
@@ -1823,14 +933,7 @@ mod tests {
         assert!(vfs.exists(Path::new(
             "/vault/dist/house/.claude-plugin/marketplace.json"
         )));
-        let again = export_skills(
-            &vfs,
-            &ExportRequest {
-                mode: ExportMode::Check,
-                ..request.clone()
-            },
-        )
-        .unwrap();
+        let again = export_skills(&vfs, &check_of(&request)).unwrap();
         assert!(!again.changed, "{:?}", again.units);
         assert_eq!(again.checked, 3);
     }
@@ -1879,10 +982,10 @@ mod tests {
 
             vfs.remove(Path::new(ASSETS)).unwrap();
             write(&vfs, &format!("{ASSETS}/{second}"), "second\n");
-            request.mode = ExportMode::Check;
+            request.options.mode = ExportMode::Check;
             let report = export_skills(&vfs, &request).unwrap();
             assert!(report.changed, "{report:?}");
-            request.mode = ExportMode::Build;
+            request.options.mode = ExportMode::Build;
             assert!(export_skills(&vfs, &request).unwrap().changed);
 
             let path = Path::new("/vault/dist/house/.claude-plugin/packs/tools").join(landed);
@@ -2083,44 +1186,6 @@ mod tests {
     }
 
     #[test]
-    fn a_prefixed_name_is_the_directory_and_the_call() {
-        assert_eq!(
-            published_skill_name(SkillNaming::PluginPrefixed, "tools", "b").unwrap(),
-            "tools-b"
-        );
-        assert_eq!(
-            rendered_skill_call(RuntimeId::Pi, SkillNaming::PluginPrefixed, "tools", "b").unwrap(),
-            "/skill:tools-b"
-        );
-        for naming in [SkillNaming::HostNamespaced, SkillNaming::Bare] {
-            assert_eq!(published_skill_name(naming, "tools", "b").unwrap(), "b");
-        }
-        assert_eq!(
-            rendered_skill_call(
-                RuntimeId::ClaudeCode,
-                SkillNaming::HostNamespaced,
-                "tools",
-                "b"
-            )
-            .unwrap(),
-            "/tools:b"
-        );
-        assert_eq!(
-            rendered_skill_call(RuntimeId::Cursor, SkillNaming::Bare, "tools", "b").unwrap(),
-            "/b"
-        );
-
-        // 33 + 1 + 31 = 65 characters: refused, never truncated.
-        let plugin = "p".repeat(33);
-        let skill = "s".repeat(31);
-        let err = published_skill_name(SkillNaming::PluginPrefixed, &plugin, &skill).unwrap_err();
-        assert!(err.to_string().contains("published-name-invalid"), "{err}");
-        let err = rendered_skill_call(RuntimeId::Pi, SkillNaming::PluginPrefixed, &plugin, &skill)
-            .unwrap_err();
-        assert!(err.to_string().contains("published-name-invalid"), "{err}");
-    }
-
-    #[test]
     fn the_pi_root_writes_a_package_per_plugin_with_prefixed_names() {
         let vfs = calls_vault("# a\n\nRun /[[b]]. See [[b]].\n");
         let mut request = request(ExportMode::Build);
@@ -2160,10 +1225,10 @@ mod tests {
         // No marketplace index, so no manifest unit either.
         assert!(!report.units.iter().any(|u| matches!(
             u,
-            ExportUnit::Manifest { root, .. } if root == "pi"
+            ExportUnit::Manifest { root, .. } if *root == Harness::Pi
         )));
         // A rebuild finds the tree its own, and unchanged.
-        request.mode = ExportMode::Check;
+        request.options.mode = ExportMode::Check;
         assert!(!export_skills(&vfs, &request).unwrap().changed);
     }
 
@@ -2180,7 +1245,7 @@ mod tests {
 
         // Built for Claude Code alone, which keeps the bare name, it builds.
         let mut claude = request(ExportMode::Build);
-        claude.harnesses = BTreeSet::from(["claude".to_owned()]);
+        claude.options.harnesses = BTreeSet::from(["claude".to_owned()]);
         export_skills(&vfs, &claude).unwrap();
     }
 
@@ -2240,7 +1305,7 @@ mod tests {
 
         // Unchanged: `check` agrees with what was just built.
         let mut check_request = request.clone();
-        check_request.mode = ExportMode::Check;
+        check_request.options.mode = ExportMode::Check;
         assert!(!export_skills(&vfs, &check_request).unwrap().changed);
 
         // The source moves, out from under the build; `check` catches it the
@@ -2397,7 +1462,7 @@ mod tests {
             report
                 .warnings
                 .iter()
-                .all(|w| w.reason != MISSING_DESCRIPTION_REASON),
+                .all(|w| w.reason != refusal::MISSING_DESCRIPTION),
             "{:?}",
             report.warnings
         );
@@ -2474,9 +1539,7 @@ mod tests {
             "/vault/marketplaces/other/plugins/kit/skills/quiet/quiet.md",
             "---\n---\n",
         );
-        let mut request = request(ExportMode::Build);
-        request.marketplace = Some("house".to_owned());
-        let report = export_skills(&vfs, &request).unwrap();
+        let report = export_skills(&vfs, &request_for("house", ExportMode::Build)).unwrap();
         assert!(
             report
                 .warnings
@@ -2749,10 +1812,10 @@ mod tests {
             report.units.iter().all(|unit| matches!(
                 unit,
                 ExportUnit::Plugin {
-                    status: UnitStatus::Unchanged,
+                    status: UnitStatus::Same,
                     ..
                 } | ExportUnit::Manifest {
-                    status: UnitStatus::Unchanged,
+                    status: UnitStatus::Same,
                     ..
                 }
             )),
@@ -2801,7 +1864,7 @@ mod tests {
         let report = check(&vfs);
         assert_eq!(
             plugin_status(&report, "claude", "git-tools"),
-            UnitStatus::Drift
+            UnitStatus::Differs
         );
         assert_eq!(
             plugin_version_bump(&report, "claude", "git-tools"),
@@ -2833,7 +1896,7 @@ mod tests {
         let report = check(&vfs);
         assert_eq!(
             plugin_status(&report, "claude", "git-tools"),
-            UnitStatus::Drift
+            UnitStatus::Differs
         );
         assert_eq!(plugin_version_bump(&report, "claude", "git-tools"), None);
     }
@@ -2848,7 +1911,7 @@ mod tests {
         let report = check(&vfs);
         assert_eq!(
             plugin_status(&report, "claude", "git-tools"),
-            UnitStatus::Ok
+            UnitStatus::Same
         );
         assert_eq!(plugin_version_bump(&report, "claude", "git-tools"), None);
     }
@@ -2869,7 +1932,7 @@ mod tests {
         let report = check(&vfs);
         assert_eq!(
             plugin_status(&report, "claude", "git-tools"),
-            UnitStatus::Drift
+            UnitStatus::Differs
         );
         assert_eq!(plugin_version_bump(&report, "claude", "git-tools"), None);
     }
@@ -2918,18 +1981,24 @@ mod tests {
         let report = check(&vfs);
 
         assert!(report.changed);
-        assert_eq!(plugin_status(&report, "claude", "tools"), UnitStatus::Drift);
+        assert_eq!(
+            plugin_status(&report, "claude", "tools"),
+            UnitStatus::Differs
+        );
         assert_eq!(
             plugin_status(&report, "claude", "git-tools"),
-            UnitStatus::Ok
+            UnitStatus::Same
         );
-        assert_eq!(plugin_status(&report, "codex", "tools"), UnitStatus::Ok);
-        assert_eq!(plugin_status(&report, "codex", "git-tools"), UnitStatus::Ok);
+        assert_eq!(plugin_status(&report, "codex", "tools"), UnitStatus::Same);
+        assert_eq!(
+            plugin_status(&report, "codex", "git-tools"),
+            UnitStatus::Same
+        );
         assert!(
             report.units.iter().all(|u| !matches!(
                 u,
                 ExportUnit::Manifest {
-                    status: UnitStatus::Drift,
+                    status: UnitStatus::Differs,
                     ..
                 }
             )),
@@ -2974,7 +2043,7 @@ mod tests {
              double-report: {report:?}"
         );
         // The vault's own plugins are still OK; staleness is the only drift.
-        assert_eq!(plugin_status(&report, "claude", "tools"), UnitStatus::Ok);
+        assert_eq!(plugin_status(&report, "claude", "tools"), UnitStatus::Same);
 
         let report = build(&vfs);
         assert!(report.changed);
@@ -3061,8 +2130,11 @@ mod tests {
         vfs.set_executable(published, false).unwrap();
         let report = check(&vfs);
         assert!(report.changed, "{report:?}");
-        assert_eq!(plugin_status(&report, "claude", "tools"), UnitStatus::Drift);
-        assert_eq!(plugin_status(&report, "codex", "tools"), UnitStatus::Ok);
+        assert_eq!(
+            plugin_status(&report, "claude", "tools"),
+            UnitStatus::Differs
+        );
+        assert_eq!(plugin_status(&report, "codex", "tools"), UnitStatus::Same);
 
         build(&vfs);
         assert!(vfs.is_executable(published), "the bit was repaired");
@@ -3202,7 +2274,7 @@ mod tests {
     }
 
     /// A vault at a repository root, with a `.git` and a file of its own.
-    fn repo_vault(vfs: &MemVfs) -> ExportRequest {
+    fn repo_vault(vfs: &MemVfs) -> VaultRequest {
         write(
             vfs,
             "/repo/marketplaces/house/plugins/tools/skills/review-guide/review-guide.md",
@@ -3283,7 +2355,7 @@ mod tests {
         export_skills(&vfs, &request).unwrap();
 
         let mut checking = request.clone();
-        checking.mode = ExportMode::Check;
+        checking.options.mode = ExportMode::Check;
         let report = export_skills(&vfs, &checking).unwrap();
         assert!(!report.changed, "{:?}", report.units);
         // The repository around it is not drift, and never reported.
@@ -3340,7 +2412,7 @@ mod tests {
     fn a_harness_can_be_selected_and_the_others_are_not_rendered() {
         let vfs = MemVfs::new();
         let mut request = repo_vault(&vfs);
-        request.harnesses.insert("claude".to_owned());
+        request.options.harnesses.insert("claude".to_owned());
 
         export_skills(&vfs, &request).unwrap();
         assert!(vfs.exists(Path::new(
@@ -3355,11 +2427,11 @@ mod tests {
         // crate exists to prevent.
         let vfs = MemVfs::new();
         let mut request = repo_vault(&vfs);
-        request.harnesses.insert("windsurf".to_owned());
+        request.options.harnesses.insert("windsurf".to_owned());
 
         let err = export_skills(&vfs, &request).unwrap_err();
         let message = err.to_string();
-        assert!(matches!(err, CoreError::Refused(_)), "{message}");
+        assert!(matches!(err, CoreError::Refused { .. }), "{message}");
         assert!(message.contains("unknown-harness"), "{message}");
         assert!(message.contains("windsurf"), "{message}");
         assert!(!vfs.exists(Path::new("/repo/dist/house/.claude-plugin")));
@@ -3394,11 +2466,10 @@ mod tests {
     }
 
     /// `request` as a check.
-    fn check_of(request: &ExportRequest) -> ExportRequest {
-        ExportRequest {
-            mode: ExportMode::Check,
-            ..request.clone()
-        }
+    fn check_of(request: &VaultRequest) -> VaultRequest {
+        let mut check = request.clone();
+        check.options.mode = ExportMode::Check;
+        check
     }
 
     #[test]
@@ -3410,7 +2481,7 @@ mod tests {
 
         let err = export_skills(&vfs, &request).unwrap_err();
         let message = err.to_string();
-        assert!(matches!(err, CoreError::Refused(_)), "{message}");
+        assert!(matches!(err, CoreError::Refused { .. }), "{message}");
         assert!(message.contains("foreign-tree"), "{message}");
         assert!(message.contains(".claude-plugin/packs"), "{message}");
         // And it stopped before writing anything.
@@ -3427,7 +2498,7 @@ mod tests {
 
         let err = export_skills(&vfs, &check_of(&request)).unwrap_err();
         let message = err.to_string();
-        assert!(matches!(err, CoreError::Refused(_)), "{message}");
+        assert!(matches!(err, CoreError::Refused { .. }), "{message}");
         assert!(message.contains("foreign-tree"), "{message}");
         assert_eq!(files_under(&vfs, Path::new("/repo")), before);
     }
@@ -3455,7 +2526,7 @@ mod tests {
 
         let err = export_skills(&vfs, &request).unwrap_err();
         let message = err.to_string();
-        assert!(matches!(err, CoreError::Refused(_)), "{message}");
+        assert!(matches!(err, CoreError::Refused { .. }), "{message}");
         assert!(message.contains("foreign-tree"), "{message}");
         // Not one byte of it moved.
         assert_eq!(
@@ -3504,7 +2575,7 @@ mod tests {
             "/repo/marketplaces/house/plugins/gear/commands/run/run.md",
             "---\ndescription: Run.\n---\n\nBody.\n",
         );
-        request.harnesses = BTreeSet::from(["pi".to_owned()]);
+        request.options.harnesses = BTreeSet::from(["pi".to_owned()]);
 
         export_skills(&vfs, &request).unwrap();
         assert!(!vfs.exists(Path::new("/repo/dist/house/.pi/packs")));
@@ -3560,7 +2631,7 @@ mod tests {
 
     /// Build `/repo`, then rewrite the generated-file marker in every built
     /// file to the one an earlier release of the tool wrote.
-    fn built_tree_with_an_earlier_marker(vfs: &MemVfs, request: &ExportRequest) {
+    fn built_tree_with_an_earlier_marker(vfs: &MemVfs, request: &VaultRequest) {
         export_skills(vfs, request).unwrap();
         for (relative, bytes, _) in files_under(vfs, Path::new("/repo/dist/house")) {
             let text = String::from_utf8_lossy(&bytes)
@@ -3591,7 +2662,7 @@ mod tests {
 
         let err = export_skills(&vfs, &request).unwrap_err();
         let message = err.to_string();
-        assert!(matches!(err, CoreError::Refused(_)), "{message}");
+        assert!(matches!(err, CoreError::Refused { .. }), "{message}");
         assert!(message.contains("foreign-tree"), "{message}");
         assert!(vfs.exists(Path::new(stray)));
     }
@@ -3896,41 +2967,22 @@ mod tests {
         assert!(manifest.contains(r#""name": "house""#), "{manifest}");
     }
 
-    /// But a vault that DOES hold marketplaces still refuses a name that is not
-    /// one of them: there, the selection can be wrong, and a typo must not
-    /// quietly build something else.
-    #[test]
-    fn naming_a_marketplace_a_populated_vault_lacks_is_still_refused() {
-        let vfs = two_marketplaces();
-        let request = ExportRequest {
-            marketplace: Some("gamma".to_owned()),
-            ..request(ExportMode::Build)
-        };
-        let err = export_skills(&vfs, &request).unwrap_err().to_string();
-        assert!(err.contains("unknown-marketplace"), "{err}");
-        assert!(err.contains("`acme`") && err.contains("`beta`"), "{err}");
-    }
-
+    /// A load of one marketplace from a vault of several must name it.
     #[test]
     fn two_marketplaces_are_refused_rather_than_flattened_onto_one_tree() {
         let vfs = two_marketplaces();
-        let err = export_skills(&vfs, &request(ExportMode::Build))
+        let err = crate::model::load(&vfs, &crate::model::LoadRequest::new("/vault"))
             .unwrap_err()
             .to_string();
         assert!(err.contains("ambiguous-marketplace"), "{err}");
         assert!(err.contains("`acme`"), "{err}");
         assert!(err.contains("`beta`"), "{err}");
-        // Nothing was rendered on the way to the refusal.
-        assert!(paths_under(&vfs, Path::new("/vault/dist/house")).is_empty());
     }
 
     #[test]
     fn naming_a_marketplace_builds_that_one_and_leaves_the_other_out() {
         let vfs = two_marketplaces();
-        let request = ExportRequest {
-            marketplace: Some("acme".to_owned()),
-            ..request(ExportMode::Build)
-        };
+        let request = request_for("acme", ExportMode::Build);
         let report = export_skills(&vfs, &request).unwrap();
         assert_eq!(report.checked, 1);
         assert!(
@@ -3942,16 +2994,19 @@ mod tests {
         );
     }
 
+    /// A typo must not quietly load or build something else.
     #[test]
     fn an_unknown_marketplace_is_refused_naming_the_ones_there_are() {
         let vfs = two_marketplaces();
-        let request = ExportRequest {
-            marketplace: Some("gamma".to_owned()),
-            ..request(ExportMode::Build)
-        };
-        let err = export_skills(&vfs, &request).unwrap_err().to_string();
+        let mut load = crate::model::LoadRequest::new("/vault");
+        load.scope = BuildScope::Marketplace("gamma".to_owned());
+        let err = crate::model::load(&vfs, &load).unwrap_err().to_string();
         assert!(err.contains("unknown-marketplace"), "{err}");
         assert!(err.contains("it holds `acme` and `beta`"), "{err}");
+        let request = request_for("gamma", ExportMode::Build);
+        let err = export_skills(&vfs, &request).unwrap_err().to_string();
+        assert!(err.contains("unknown-marketplace"), "{err}");
+        assert!(err.contains("it holds `acme`, `beta`"), "{err}");
     }
 
     /// A marketplace whose one plugin holds only an agent builds the plugin's
@@ -3971,10 +3026,7 @@ mod tests {
             &note("reviewer"),
         );
 
-        let request = ExportRequest {
-            marketplace: Some("beta".to_owned()),
-            ..request(ExportMode::Build)
-        };
+        let request = request_for("beta", ExportMode::Build);
         let report = export_skills(&vfs, &request).unwrap();
         assert!(vfs.exists(Path::new(
             "/vault/dist/beta/.claude-plugin/packs/core/.claude-plugin/plugin.json"
@@ -4001,10 +3053,7 @@ mod tests {
             &note("ship"),
         );
 
-        let request = ExportRequest {
-            marketplace: Some("beta".to_owned()),
-            ..request(ExportMode::Build)
-        };
+        let request = request_for("beta", ExportMode::Build);
         let report = export_skills(&vfs, &request).unwrap();
         assert_eq!(report.mode, ExportMode::Build);
         assert!(
@@ -4048,10 +3097,7 @@ mod tests {
         vfs.write_file(&references.join("team-logo.png"), b"PNG")
             .unwrap();
 
-        let request = ExportRequest {
-            marketplace: Some("beta".to_owned()),
-            ..request(ExportMode::Build)
-        };
+        let request = request_for("beta", ExportMode::Build);
         export_skills(&vfs, &request).unwrap();
         let ship = text_at(
             &vfs,
@@ -4075,28 +3121,18 @@ mod tests {
             &note("ship"),
         );
 
-        let build = ExportRequest {
-            marketplace: Some("beta".to_owned()),
-            ..request(ExportMode::Build)
-        };
+        let build = request_for("beta", ExportMode::Build);
         let report = export_skills(&vfs, &build).unwrap();
         assert!(
             report.units.iter().any(|unit| matches!(
                 unit,
-                ExportUnit::Plugin { root, name, .. } if root == "claude" && name == "core"
+                ExportUnit::Plugin { root, name, .. } if *root == Harness::Claude && name == "core"
             )),
             "the build reports the plugin: {:?}",
             report.units
         );
 
-        let checked = export_skills(
-            &vfs,
-            &ExportRequest {
-                marketplace: Some("beta".to_owned()),
-                ..request(ExportMode::Check)
-            },
-        )
-        .unwrap();
+        let checked = export_skills(&vfs, &request_for("beta", ExportMode::Check)).unwrap();
         assert!(!checked.changed, "{:?}", checked.units);
         assert!(
             !checked
@@ -4125,10 +3161,7 @@ mod tests {
         );
 
         for mode in [ExportMode::Check, ExportMode::Build] {
-            let request = ExportRequest {
-                marketplace: Some("beta".to_owned()),
-                ..request(mode)
-            };
+            let request = request_for("beta", mode);
             let message = export_skills(&vfs, &request).unwrap_err().to_string();
             assert!(message.contains("refused: layout"), "{message}");
             assert!(message.contains("hooks/lint-on-write.md"), "{message}");
@@ -4153,10 +3186,7 @@ mod tests {
             &note("ship"),
         );
 
-        let request = ExportRequest {
-            marketplace: Some("beta".to_owned()),
-            ..request(ExportMode::Build)
-        };
+        let request = request_for("beta", ExportMode::Build);
         export_skills(&vfs, &request).unwrap();
 
         assert!(vfs.exists(Path::new(
@@ -4291,18 +3321,18 @@ mod tests {
             changed: true,
             units: vec![
                 ExportUnit::Plugin {
-                    root: "claude".to_owned(),
+                    root: Harness::Claude,
                     name: "tools".to_owned(),
                     skills: 2,
-                    status: UnitStatus::Drift,
+                    status: UnitStatus::Differs,
                     version_bump_suggestion: None,
                 },
                 ExportUnit::Manifest {
-                    root: "codex".to_owned(),
-                    status: UnitStatus::Ok,
+                    root: Harness::Codex,
+                    status: UnitStatus::Same,
                 },
                 ExportUnit::Stale {
-                    root: "claude".to_owned(),
+                    root: Harness::Claude,
                     path: "plugins/old".to_owned(),
                     kind: StaleKind::Plugin,
                 },
@@ -4311,11 +3341,11 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&report).unwrap(),
-            r#"{"mode":"check","checked":3,"changed":true,"units":[{"unit":"plugin","root":"claude","name":"tools","skills":2,"status":"drift","version_bump_suggestion":null},{"unit":"manifest","root":"codex","status":"ok"},{"unit":"stale","root":"claude","path":"plugins/old","kind":"plugin"}],"warnings":[]}"#
+            r#"{"mode":"check","checked":3,"changed":true,"units":[{"unit":"plugin","root":"claude","name":"tools","skills":2,"status":"differs","version_bump_suggestion":null},{"unit":"manifest","root":"codex","status":"same"},{"unit":"stale","root":"claude","path":"plugins/old","kind":"plugin"}],"warnings":[]}"#
         );
         // And a request with no mode means build, the write.
         let request: VaultRequest = serde_json::from_str(r#"{"vault_root":"/v"}"#).unwrap();
-        assert_eq!(request.mode, ExportMode::Build);
+        assert_eq!(request.options.mode, ExportMode::Build);
     }
 
     /// A build that quietly omitted an agent would be the failure this crate
@@ -4352,7 +3382,7 @@ mod tests {
             path,
             "marketplaces/house/plugins/core/agents/triage/triage.md"
         );
-        assert_eq!(kind, "agent");
+        assert_eq!(*kind, EntityKind::Agent);
         // And the skill still built.
         assert!(
             report
@@ -4389,7 +3419,7 @@ mod tests {
             .iter()
             .filter_map(|u| match u {
                 ExportUnit::NotCarried { root, path, kind } => {
-                    Some((root.as_deref(), path.as_str(), kind.as_str()))
+                    Some((root.map(Harness::as_str), path.as_str(), kind.as_str()))
                 }
                 _ => None,
             })
@@ -4431,7 +3461,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = dir.path().join("vault");
         copy_tree(&fixture, &vault);
-        let request = ExportRequest::new(vault);
+        let request = VaultRequest::new(vault);
 
         let report = export_skills(&NativeVfs, &request).unwrap();
         assert_eq!(report.checked, 1);
@@ -4459,10 +3489,7 @@ mod tests {
                 .exists()
         );
 
-        let check = ExportRequest {
-            mode: ExportMode::Check,
-            ..request
-        };
+        let check = check_of(&request);
         let report = export_skills(&NativeVfs, &check).unwrap();
         assert!(!report.changed, "{report:?}");
     }

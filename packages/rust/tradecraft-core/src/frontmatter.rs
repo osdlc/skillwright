@@ -36,6 +36,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::CoreError;
+use crate::harness::Harness;
+use crate::refusal;
 
 /// Which kind of unit a note is: what the folder it sits in names.
 ///
@@ -260,7 +262,7 @@ impl ContainerIdentity {
 ///
 /// Deliberately **not** part of [`crate::SkillContent`]: these keys are
 /// configuration about *this* vault, and keeping them off the type
-/// [`crate::projection::project_skill`] renders makes the strip structural.
+/// the projection renders makes the strip structural.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VaultFrontmatter {
     /// `arguments` — what this skill or command's invocation takes,
@@ -328,9 +330,13 @@ impl VaultFrontmatter {
             Vec::new()
         };
         let mut overrides = Map::new();
-        for harness in crate::keys::HARNESS_BLOCKS.iter().filter(|h| reads(h)) {
+        for harness in Harness::ALL
+            .map(Harness::as_str)
+            .into_iter()
+            .filter(|h| reads(h))
+        {
             if let Some(block) = take_harness_block(&mut ours, harness) {
-                overrides.insert((*harness).to_owned(), Value::Object(block));
+                overrides.insert(harness.to_owned(), Value::Object(block));
             }
         }
         // A key a block reads set to nothing is unset and dropped. One it does
@@ -498,9 +504,9 @@ fn refuse_keys(
     if matches!(
         kind,
         EntityKind::Skill | EntityKind::Agent | EntityKind::Command
-    ) && let Some(harness) = crate::keys::HARNESS_BLOCKS.iter().find(|harness| {
+    ) && let Some(harness) = Harness::ALL.iter().find(|harness| {
         [ours, fields].iter().any(|map| {
-            map.get(**harness)
+            map.get(harness.as_str())
                 .and_then(Value::as_object)
                 .is_some_and(|block| block.contains_key(crate::harness::manifest::NAMING_KEY))
         })
@@ -710,8 +716,8 @@ fn validate_arguments(arguments: &[Argument], key: &str, path: &Path) -> Result<
     let mut seen = std::collections::HashSet::new();
     for arg in arguments {
         if !is_slug(&arg.name) {
-            return Err(refuse(
-                "invalid-arguments",
+            return Err(CoreError::refused_at(
+                refusal::INVALID_ARGUMENTS,
                 path,
                 format!(
                     "`{key}` names `{}`, which is not a slug — it must match \
@@ -723,8 +729,8 @@ fn validate_arguments(arguments: &[Argument], key: &str, path: &Path) -> Result<
         if let Some(values) = &arg.values
             && values.is_empty()
         {
-            return Err(refuse(
-                "invalid-arguments",
+            return Err(CoreError::refused_at(
+                refusal::INVALID_ARGUMENTS,
                 path,
                 format!(
                     "`{key}` entry `{}`'s `values` is an empty list. Remove `values` for no \
@@ -736,8 +742,8 @@ fn validate_arguments(arguments: &[Argument], key: &str, path: &Path) -> Result<
         if let (Some(values), Some(default)) = (&arg.values, &arg.default)
             && !values.contains(default)
         {
-            return Err(refuse(
-                "invalid-arguments",
+            return Err(CoreError::refused_at(
+                refusal::INVALID_ARGUMENTS,
                 path,
                 format!(
                     "`{key}` entry `{}`'s `default` (`{default}`) is not one of its `values` \
@@ -752,8 +758,8 @@ fn validate_arguments(arguments: &[Argument], key: &str, path: &Path) -> Result<
             ));
         }
         if !seen.insert(arg.name.as_str()) {
-            return Err(refuse(
-                "invalid-arguments",
+            return Err(CoreError::refused_at(
+                refusal::INVALID_ARGUMENTS,
                 path,
                 format!(
                     "`{key}` declares `{}` more than once. Names must be unique",
@@ -803,11 +809,6 @@ pub(crate) fn type_name(value: &Value) -> &'static str {
     }
 }
 
-/// A refusal carrying a reason token, the note it is about, and the prose that says what to do.
-fn refuse(token: &str, path: &Path, message: impl fmt::Display) -> CoreError {
-    CoreError::refused(token, format!("{}: {message}", path.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,7 +837,7 @@ mod tests {
 
     const NOTE: &str = "/vault/skills/code-review.md";
 
-    /// Frontmatter as `crate::vault` hands it over: a JSON object.
+    /// Frontmatter as `crate::note` hands it over: a JSON object.
     fn fields(value: Value) -> Map<String, Value> {
         match value {
             Value::Object(map) => map,
@@ -1167,11 +1168,11 @@ mod tests {
 
     /// Whether a note of `kind` with `value` at `key` reads, as the vault
     /// reader takes it: our keys through [`VaultFrontmatter::take_from`],
-    /// then the spec keys left behind through [`crate::vault::check_spec_kinds`].
+    /// then the spec keys left behind through [`crate::note::check_spec_kinds`].
     fn note_accepts(kind: EntityKind, key: &str, value: Value) -> bool {
         let mut map = fields(json!({ "description": "d", key: value }));
         VaultFrontmatter::take_from(&mut map, Path::new(NOTE), kind).is_ok()
-            && crate::vault::check_spec_kinds(&mut map, Path::new(NOTE), kind).is_ok()
+            && crate::note::check_spec_kinds(&mut map, Path::new(NOTE), kind).is_ok()
     }
 
     /// The accept and refuse answers for the component keys whose type the

@@ -32,6 +32,9 @@ It writes a vault with one marketplace, `my-marketplace`, and one plugin,
   `hooks/hooks.json`.
 - `init` refuses a folder that already holds `skillwright.md`.
 
+- A file that several plugins use goes in the marketplace's `shared/`. See
+  [Share a file between plugins](../../packages/rust/skillwright/README.md#share-a-file-between-plugins).
+
 See the [structure spec](../spec/structure-v2.md) for every rule.
 
 ## 2. Write a skill

@@ -13,7 +13,7 @@
 //! | `discoverComponents` | `discover::discover_components` | the vault scan every other verb needs |
 //! | `buildVault` | `export::build_vault` | `build` and `check` of every marketplace, through `mode` |
 //! | `loadMarketplace` | `model::load::load`, through `wire::marketplace` | any host that wants the structure rather than files |
-//! | `knownTargets` | `harness::KNOWN_TARGETS` | every verb that takes a target name |
+//! | `knownTargets` | `harness::KNOWN_TARGETS` | every verb that takes a harness name |
 //! | `parseRootFile` | `settings::parse_root_file` | a host reading `skillwright.md` |
 //!
 //! `build` and `check` share an export, because a mode is a key on the
@@ -47,7 +47,8 @@
 //! - **A `CoreError` becomes a thrown JS `Error`** whose `.name` is the variant,
 //!   mirroring what `yaml-splice-wasm` does for `EditError`. `Refused` is
 //!   a guard working, and a caller that wants to tell it from a genuine I/O
-//!   failure reads `.name` rather than pattern-matching on a message.
+//!   failure reads `.name` rather than pattern-matching on a message. A
+//!   refusal's `.token` is its reason token.
 //!
 //! A build refuses before anything is staged, so its refusals throw. A check
 //! lists each marketplace that refused in its report.
@@ -137,7 +138,7 @@ struct WireDiscoverRequest {
 /// half-written draft must not block every build out of a shared vault.
 #[wasm_bindgen(js_name = discoverComponents)]
 pub fn discover_components(vfs: JsValue, request_json: &str) -> Result<String, JsValue> {
-    let vfs = JsVfs::adopt(vfs).map_err(|e| core_error_to_js(&e))?;
+    let vfs = JsVfs::from_js(vfs).map_err(|e| core_error_to_js(&e))?;
     let wire: WireDiscoverRequest = serde_json::from_str(request_json)
         .map_err(|e| throwable(&format!("request is not a valid discovery request: {e}")))?;
     let report =
@@ -165,11 +166,13 @@ pub fn discover_components(vfs: JsValue, request_json: &str) -> Result<String, J
 /// # Errors
 ///
 /// A build: the first marketplace's refusal, with nothing written, or
-/// `SwapFailed`. `Refused` (`compare-with`) for a build that names
-/// `compare_with`, or a request for several marketplaces that does.
+/// `SwapFailed`. `Refused` (`output-changed`) when a `dist/<m>/` changed
+/// between the plan and the write, with nothing written. `Refused`
+/// (`compare-with`) for a build that names `compare_with`, or a request for
+/// several marketplaces that does.
 #[wasm_bindgen(js_name = buildVault)]
 pub fn build_vault(vfs: JsValue, request_json: &str) -> Result<String, JsValue> {
-    let vfs = JsVfs::adopt(vfs).map_err(|e| core_error_to_js(&e))?;
+    let vfs = JsVfs::from_js(vfs).map_err(|e| core_error_to_js(&e))?;
     let request: VaultRequest = serde_json::from_str(request_json)
         .map_err(|e| throwable(&format!("request is not a valid VaultRequest: {e}")))?;
     let report = core_build_vault(&vfs, &request).map_err(|e| core_error_to_js(&e))?;
@@ -196,7 +199,7 @@ pub fn build_vault(vfs: JsValue, request_json: &str) -> Result<String, JsValue> 
 /// marketplace.
 #[wasm_bindgen(js_name = loadMarketplace)]
 pub fn load_marketplace(vfs: JsValue, request_json: &str) -> Result<String, JsValue> {
-    let vfs = JsVfs::adopt(vfs).map_err(|e| core_error_to_js(&e))?;
+    let vfs = JsVfs::from_js(vfs).map_err(|e| core_error_to_js(&e))?;
     let request: LoadRequest = serde_json::from_str(request_json)
         .map_err(|e| throwable(&format!("request is not a valid LoadRequest: {e}")))?;
     let market = wire_marketplace(&vfs, &request).map_err(|e| core_error_to_js(&e))?;
@@ -219,6 +222,10 @@ fn report_json<T: Serialize>(what: &str, report: &T) -> Result<String, JsValue> 
 fn core_error_to_js(e: &CoreError) -> JsValue {
     let err = js_sys::Error::new(&e.to_string());
     err.set_name(e.variant_name());
+    if let Some(token) = e.token() {
+        // Setting a property on a fresh `Error` cannot fail.
+        let _ = js_sys::Reflect::set(&err, &"token".into(), &token.as_str().into());
+    }
     err.into()
 }
 
@@ -241,7 +248,7 @@ fn throwable(message: &str) -> JsValue {
 mod tests {
     use std::path::Path;
 
-    use tradecraft_core::{ExportMode, MemVfs, Vfs};
+    use tradecraft_core::{BuildScope, ExportMode, MemVfs, Vfs};
 
     use super::*;
 
@@ -249,10 +256,10 @@ mod tests {
     fn a_vault_request_s_absences_are_the_core_defaults() {
         let request: VaultRequest = serde_json::from_str(r#"{ "vault_root": "/vault" }"#).unwrap();
         assert_eq!(request.vault_root, PathBuf::from("/vault"));
-        assert_eq!(request.mode, ExportMode::Build);
-        assert_eq!(request.marketplace, None);
-        assert!(request.harnesses.is_empty());
-        assert_eq!(request.compare_with, None);
+        assert_eq!(request.options.mode, ExportMode::Build);
+        assert_eq!(request.scope, BuildScope::Vault);
+        assert!(request.options.harnesses.is_empty());
+        assert_eq!(request.options.compare_with, None);
     }
 
     #[test]
@@ -266,8 +273,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(request.mode, ExportMode::Check);
-        assert_eq!(request.marketplace.as_deref(), Some("house"));
+        assert_eq!(request.options.mode, ExportMode::Check);
+        assert_eq!(request.scope, BuildScope::Marketplace("house".to_owned()));
     }
 
     #[test]
@@ -329,7 +336,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["kind"] == "skill")
+            .find(|c| c["position"]["kind"] == "skill")
             .unwrap();
         assert_eq!(skill["identity"], serde_json::json!({}), "{json}");
     }

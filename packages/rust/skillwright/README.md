@@ -156,6 +156,7 @@ The vault has one fixed layout:
 ├── dist/                          build output
 └── marketplaces/<m>/
     ├── <m>.md                     the marketplace note
+    ├── shared/                    files several plugins use: references/, scripts/, assets/
     └── plugins/<p>/
         ├── <p>.md                 the plugin note, required
         ├── skills/<s>/<s>.md      also agents/<a>/<a>.md and commands/<c>/<c>.md
@@ -169,6 +170,33 @@ manifest there (`.agents/packs/`, `.agents/plugins/marketplace.json`, and so
 on) are generated, and replaced on every build, so do not edit them. A build
 leaves everything else in `dist/<m>/` alone. Copying the output elsewhere,
 committing it or publishing a marketplace from it is up to you.
+
+### Share a file between plugins
+
+Put a file that several plugins use in the marketplace's `shared/`:
+
+```text
+marketplaces/acme/
+├── shared/references/attribution.md
+└── plugins/
+    ├── craft/skills/commit/commit.md
+    └── sdlc/skills/task/task.md
+```
+
+Then embed or link it from any of them by name, as if it were the plugin's own:
+
+```markdown
+![[attribution#Rule]] inlines that section.
+[[attribution]] links to the file.
+`${PLUGIN_ROOT}/scripts/sign.sh` runs `shared/scripts/sign.sh`.
+```
+
+`build` copies the file, and any shared file it uses in turn, into each pack
+that uses it, so an installed plugin never depends on another one. A plugin's
+own file of the same name comes first. A shared file may use other shared
+files, not a plugin's. A link into another plugin's folder is refused, and the
+error says to move the file to `shared/`. See
+[section 3 rule 18 of the spec](../../../docs/spec/structure-v2.md#folders-and-notes).
 
 ### Bump
 

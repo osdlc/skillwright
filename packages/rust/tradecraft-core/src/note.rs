@@ -8,6 +8,9 @@
 //! layout (`SKILL.md` inside a directory named for the skill) is what a build
 //! writes, never what the vault holds.
 //!
+//! [`split_frontmatter`] and the UTF-8 read here are shared by every reader
+//! of a note.
+//!
 //! # What is modeled, and what is merely carried
 //!
 //! Three classes of key, not two. **Ours** — what [`crate::keys`] lists for the
@@ -25,7 +28,7 @@
 //! the vault spec states and the failure that motivated it: deriving a live
 //! plugin tree through a model that could not represent it lost 89 of 148
 //! files. An agent or a command, whose model has no annotations, writes them
-//! into its own frontmatter instead — see [`crate::projection`].
+//! into its own frontmatter instead — see the `projection` module.
 //!
 //! Two consequences of the carry rule look like oversights:
 //!
@@ -68,7 +71,7 @@ use serde_json::{Map, Value};
 use crate::content::SkillContent;
 use crate::error::CoreError;
 use crate::frontmatter::{EntityKind, VaultFrontmatter};
-use crate::skill::{read_utf8, split_frontmatter};
+use crate::refusal;
 use crate::vfs::Vfs;
 
 /// One vault note, read: what a build renders, and what our own keys
@@ -121,7 +124,8 @@ pub fn read_vault_note(
         .filter(|d| !d.trim().is_empty())
         .or_else(|| kind.holds_components().then(String::new))
         .ok_or_else(|| {
-            CoreError::malformed(
+            CoreError::refused_at(
+                refusal::MISSING_DESCRIPTION,
                 skill_path,
                 "not a skill: frontmatter carries no `description`",
             )
@@ -189,17 +193,17 @@ pub(crate) fn frontmatter_map(
         return Ok(Map::new());
     }
     let yaml: serde_yaml::Value = serde_yaml::from_str(frontmatter)
-        .map_err(|e| CoreError::malformed(path, format!("invalid frontmatter: {e}")))?;
+        .map_err(|e| CoreError::unreadable(path, format!("invalid frontmatter: {e}")))?;
     // YAML this crate cannot re-emit — non-string mapping keys, tagged values —
     // is refused here rather than quietly flattened, because carrying it
     // verbatim is the promise and a lossy conversion would break it.
     let json = serde_json::to_value(&yaml).map_err(|e| {
-        CoreError::malformed(path, format!("frontmatter is not representable: {e}"))
+        CoreError::unreadable(path, format!("frontmatter is not representable: {e}"))
     })?;
     match json {
         Value::Object(map) => Ok(map),
         Value::Null => Ok(Map::new()),
-        _ => Err(CoreError::malformed(path, "frontmatter is not a mapping")),
+        _ => Err(CoreError::unreadable(path, "frontmatter is not a mapping")),
     }
 }
 
@@ -394,6 +398,26 @@ fn take_string_list(fields: &mut Map<String, Value>, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Splits a `---`-fenced YAML frontmatter block off the front of a document.
+///
+/// Returns `(frontmatter, body)`. Tolerant by design: a UTF-8 BOM, CRLF line
+/// endings, and trailing whitespace on the fence lines all parse. A document
+/// with no frontmatter, or an unterminated opening fence, degrades to
+/// `("", whole_document)` rather than erroring — a malformed skill must still
+/// be readable, because reading it is how the user fixes it.
+pub fn split_frontmatter(source: &str) -> (&str, &str) {
+    frontmatter_lossless::split_lenient(source)
+        .map(|ls| (ls.yaml, ls.body))
+        .unwrap_or(("", source))
+}
+
+/// Reads a markdown file as UTF-8. Bytes that are not UTF-8 are
+/// [`CoreError::unreadable`].
+pub(crate) fn read_utf8(vfs: &dyn Vfs, path: &Path) -> Result<String, CoreError> {
+    let bytes = vfs.read_file(path)?;
+    String::from_utf8(bytes).map_err(|e| CoreError::unreadable(path, format!("not UTF-8: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,8 +536,8 @@ mod tests {
                 content: note.content,
                 resources: Vec::new(),
             },
-            &[agent_adapt::RuntimeId::Pi],
-            None,
+            crate::harness::Harness::Pi.profile().runtime,
+            "pi",
         )
         .unwrap();
         let text = String::from_utf8(files[0].content.clone()).unwrap();
@@ -676,5 +700,35 @@ b
             read_vault_skill(&vfs, &path).unwrap().content.body,
             "See ![[house-style]] and [[glossary]].\n"
         );
+    }
+
+    #[test]
+    fn splits_plain_frontmatter() {
+        let (fm, body) = split_frontmatter("---\nname: a\n---\n# Title\n");
+        assert_eq!(fm, "name: a");
+        assert_eq!(body, "# Title\n");
+    }
+
+    #[test]
+    fn tolerates_bom_and_crlf() {
+        let (fm, body) = split_frontmatter("\u{feff}---\r\nname: a\r\n---\r\nbody\r\n");
+        assert_eq!(fm, "name: a");
+        assert_eq!(body, "body\r\n");
+    }
+
+    #[test]
+    fn document_without_frontmatter_is_all_body() {
+        let (fm, body) = split_frontmatter("# Just a heading\n");
+        assert_eq!(fm, "");
+        assert_eq!(body, "# Just a heading\n");
+    }
+
+    #[test]
+    fn unterminated_fence_degrades_to_body_rather_than_erroring() {
+        // A half-written skill must stay readable — reading it is how it gets fixed.
+        let source = "---\nname: a\nstill going\n";
+        let (fm, body) = split_frontmatter(source);
+        assert_eq!(fm, "");
+        assert_eq!(body, source);
     }
 }

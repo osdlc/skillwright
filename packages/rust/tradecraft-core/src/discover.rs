@@ -20,7 +20,7 @@
 //! a resource of the folder that holds it.
 //!
 //! Every note at a component position is a component. One with no
-//! `description` is listed with a [`MISSING_DESCRIPTION_REASON`] entry in
+//! `description` is listed with a [`refusal::MISSING_DESCRIPTION`] entry in
 //! [`DiscoveryReport::warnings`], and a build refuses it.
 //!
 //! # Validation
@@ -44,32 +44,28 @@ use serde_json::{Map, Value};
 
 use crate::error::CoreError;
 use crate::frontmatter::{ContainerIdentity, EntityKind, VaultFrontmatter};
-use crate::harness::KNOWN_TARGETS;
-use crate::skill::{forward_slashed, read_utf8, split_frontmatter};
-use crate::vault::frontmatter_map;
-use crate::vfs::Vfs;
+use crate::harness::Harness;
+use crate::layout::Position;
+use crate::note::{frontmatter_map, read_utf8, split_frontmatter};
+use crate::refusal;
+use crate::vfs::{Vfs, forward_slashed};
 
 /// One component, as discovery hands it to the verbs.
 // No `Eq`: `identity` carries JSON for the two manifest fields
 // whose dialects allow an object, and `serde_json::Value` is only `PartialEq`
 // because it can hold a float. Nothing keys a map or a set on a whole
-// component — uniqueness is keyed on `(marketplace, plugin, name)`.
+// component — uniqueness is keyed on its position's marketplace, plugin
+// and name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DiscoveredComponent {
-    /// The folder's name, which the layout has checked against the name rule.
-    pub name: String,
+    /// Where the note sits: its marketplace, plugin, kind and folder name,
+    /// which the layout has checked against the name rule.
+    pub position: Position,
     /// The frontmatter `description`, ≤1024 characters. Empty when the note
     /// wrote none. A build refuses a skill, command or agent with none
     /// ([`Self::lacks_description`]); a container need not have one.
     pub description: String,
-    /// What this component is, from its position.
-    pub kind: EntityKind,
-    /// The plugin folder holding this note. `None` for a marketplace's note.
-    pub plugin: Option<String>,
-    /// The marketplace folder this sits under. `None` for a marketplace's
-    /// own note.
-    pub marketplace: Option<String>,
     /// Absolute path of the entry note.
     pub entry_path: PathBuf,
     /// The folder this note owns, the one named for it.
@@ -106,15 +102,7 @@ pub struct DiscoveredComponent {
 impl DiscoveredComponent {
     /// A component with no `description`, which a build refuses.
     pub fn lacks_description(&self) -> bool {
-        self.description.is_empty() && needs_description(self.kind)
-    }
-
-    /// The folder this note is named for.
-    pub fn folder(&self) -> &str {
-        self.entry_path
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
+        self.description.is_empty() && needs_description(self.position.kind())
     }
 }
 
@@ -122,7 +110,7 @@ impl DiscoveredComponent {
 fn unknown_key_fate(kind: EntityKind, key: &str) -> &'static str {
     let in_a_block = key
         .split_once('.')
-        .is_some_and(|(block, _)| KNOWN_TARGETS.contains(&block));
+        .is_some_and(|(block, _)| Harness::from_name(block).is_some());
     match kind {
         EntityKind::Plugin | EntityKind::Marketplace => "ignored",
         _ if in_a_block => "ignored",
@@ -228,7 +216,7 @@ fn check_values(
     kind: EntityKind,
     folder: &str,
 ) -> Result<(), CoreError> {
-    crate::vault::check_spec_kinds(fields, path, kind)?;
+    crate::note::check_spec_kinds(fields, path, kind)?;
     match kind {
         EntityKind::Skill | EntityKind::Command => {
             crate::model::cascade::fold_harness_blocks(ours, path, kind)?;
@@ -247,8 +235,8 @@ fn check_values(
 pub(crate) fn unknown_component_block_keys(blocks: &Map<String, Value>) -> Vec<String> {
     let mut unknown = Vec::new();
     for (declared, block) in blocks {
-        let Some(accepted) = crate::harness::profile_named(declared)
-            .and_then(|profile| profile.block_keys(EntityKind::Skill))
+        let Some(accepted) =
+            Harness::from_name(declared).and_then(|harness| harness.block_keys(EntityKind::Skill))
         else {
             continue;
         };
@@ -273,7 +261,7 @@ pub(crate) fn unknown_container_block_keys(
     let mut unknown = Vec::new();
     for (harness, block) in blocks {
         let Some(accepted) =
-            crate::harness::profile_named(harness).and_then(|profile| profile.block_keys(kind))
+            Harness::from_name(harness).and_then(|harness| harness.block_keys(kind))
         else {
             continue;
         };
@@ -308,14 +296,6 @@ pub struct DiscoveryReport {
     pub warnings: Vec<DiscoveryWarning>,
 }
 
-/// The reason naming a component note with no `description`. A
-/// build refuses such a note; a scan lists it with this entry in
-/// [`DiscoveryReport::warnings`].
-pub const MISSING_DESCRIPTION_REASON: &str = "missing-description";
-
-/// The reason naming two notes that resolve onto one path.
-pub const PATH_COLLISION_REASON: &str = "path-collision";
-
 /// One note the scan admitted, and what is wrong with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -347,7 +327,7 @@ impl DiscoveryWarning {
     /// Whether a build refuses the note this names, rather than ships it: a
     /// member with no description.
     pub fn is_error(&self) -> bool {
-        self.reason == MISSING_DESCRIPTION_REASON
+        self.reason == refusal::MISSING_DESCRIPTION
     }
 }
 
@@ -358,11 +338,8 @@ pub struct SkippedNote {
     /// The note's path relative to the vault root, forward-slashed — the same
     /// spelling every other report prints.
     pub path: String,
-    /// A closed-set reason token. The refusals that already carry one keep it
-    /// (`malformed`); everything else — frontmatter that will not parse,
-    /// a name the Agent Skills spec does not admit, an unreadable file — is
-    /// `unreadable-note`, the vocabulary's entry for "this note does not
-    /// parse".
+    /// The refusal's token, from [`crate::refusal`]. An error with no token,
+    /// such as a file that cannot be read, is `unreadable-note`.
     pub reason: String,
     /// The sentence naming what is wrong, after the reason token.
     pub detail: String,
@@ -376,23 +353,14 @@ pub struct SkippedNote {
 
 impl SkippedNote {
     fn new(vault_root: &Path, entry_path: &Path, plugin: Option<String>, err: &CoreError) -> Self {
-        // `CoreError::refused` puts the token first, `<token>: <prose>`, and the
-        // token is the reason, said once. Every other error is a content
-        // problem with no token of its own.
-        let (reason, detail) = match err {
-            CoreError::Refused(message) => match CoreError::split_refusal(message) {
-                Some((token, prose)) => (token.to_owned(), prose.to_owned()),
-                None => ("unreadable-note".to_owned(), err.to_string()),
-            },
-            _ => ("unreadable-note".to_owned(), err.to_string()),
-        };
+        let reason = err.token().unwrap_or(refusal::UNREADABLE_NOTE);
         Self {
             path: entry_path
                 .strip_prefix(vault_root)
                 .map(forward_slashed)
                 .unwrap_or_else(|_| entry_path.display().to_string()),
-            reason,
-            detail,
+            reason: reason.to_string(),
+            detail: err.detail(),
             plugin,
         }
     }
@@ -400,7 +368,7 @@ impl SkippedNote {
     /// The reason and the detail as one sentence, for a report that lists
     /// skipped notes under a single token of its own.
     pub fn sentence(&self) -> String {
-        if self.reason == "unreadable-note" {
+        if self.reason == refusal::UNREADABLE_NOTE {
             self.detail.clone()
         } else {
             format!("{}: {}", self.reason, self.detail)
@@ -416,7 +384,7 @@ impl SkippedNote {
 /// key such as `targets`, frontmatter that will not parse) lands in
 /// [`DiscoveryReport::skipped`] and the walk carries on. A note with no
 /// `description` is listed, and named in [`DiscoveryReport::warnings`] with
-/// [`MISSING_DESCRIPTION_REASON`], which a build refuses.
+/// [`refusal::MISSING_DESCRIPTION`], which a build refuses.
 ///
 /// # Errors
 ///
@@ -445,7 +413,7 @@ pub fn discover_in(
     let vault_root = layout.root.as_path();
     let files: Vec<PathBuf> = layout.files.iter().map(|file| file.path.clone()).collect();
     let files = &files;
-    let placed: BTreeMap<PathBuf, crate::layout::Position> = layout
+    let placed: BTreeMap<PathBuf, Position> = layout
         .files
         .iter()
         .filter_map(|file| Some((file.path.clone(), file.position()?)))
@@ -468,7 +436,7 @@ pub fn discover_in(
                 }
                 if let Some(warning) = unknown_key_warning(
                     &component.vault_relative_path,
-                    component.kind,
+                    component.position.kind(),
                     &component.unknown_keys,
                 ) {
                     warnings.push(warning);
@@ -482,47 +450,58 @@ pub fn discover_in(
         }
     }
 
-    // Names are unique within a plugin across all kinds (spec section 3 rule
-    // 7). A two-note diagnosis, so it runs after collection and names both.
-    type PublishKey<'a> = (Option<&'a str>, Option<&'a str>, &'a str);
-    let mut by_key: BTreeMap<PublishKey, Vec<&DiscoveredComponent>> = BTreeMap::new();
-    for component in discovered.iter().filter(|c| !c.kind.holds_components()) {
-        let key = (
-            component.marketplace.as_deref(),
-            component.plugin.as_deref(),
-            component.name.as_str(),
-        );
-        by_key.entry(key).or_default().push(component);
-    }
-    if let Some(((_, plugin, name), group)) = by_key.iter().find(|(_, g)| g.len() > 1) {
-        let paths: Vec<String> = group
-            .iter()
-            .map(|c| format!("{} {}", c.kind.as_str(), c.vault_relative_path))
-            .collect();
-        let detail = format!(
-            "duplicate name `{name}` in plugin `{}`: {}. Names are unique within a plugin, \
-             across skills, agents and commands",
-            plugin.unwrap_or_default(),
-            paths.join(", ")
-        );
-        return Err(CoreError::refused(PATH_COLLISION_REASON, detail));
-    }
+    refuse_duplicate_names(&discovered)?;
     warnings.sort_by(|a, b| a.path.cmp(&b.path));
     // Keys are unique by the check above, so this order is total.
-    discovered.sort_by(|a, b| {
-        (&a.name, a.kind.as_str(), &a.plugin, &a.vault_relative_path).cmp(&(
-            &b.name,
-            b.kind.as_str(),
-            &b.plugin,
-            &b.vault_relative_path,
-        ))
-    });
+    fn order(c: &DiscoveredComponent) -> (&str, &str, Option<&str>, &str) {
+        let at = &c.position;
+        (
+            at.name(),
+            at.kind().as_str(),
+            at.plugin(),
+            &c.vault_relative_path,
+        )
+    }
+    discovered.sort_by(|a, b| order(a).cmp(&order(b)));
     // `skipped` is in path order: `placed` is a sorted map.
     Ok(DiscoveryReport {
         components: discovered,
         skipped,
         warnings,
     })
+}
+
+/// Names are unique within a plugin across all kinds (spec section 3 rule
+/// 7). A two-note diagnosis, so it runs after collection and names both.
+///
+/// # Errors
+///
+/// `refused: path-collision`, naming both notes.
+fn refuse_duplicate_names(discovered: &[DiscoveredComponent]) -> Result<(), CoreError> {
+    type PublishKey<'a> = (&'a str, Option<&'a str>, &'a str);
+    let mut by_key: BTreeMap<PublishKey, Vec<&DiscoveredComponent>> = BTreeMap::new();
+    for component in discovered
+        .iter()
+        .filter(|c| !c.position.kind().holds_components())
+    {
+        let at = &component.position;
+        let key = (at.marketplace(), at.plugin(), at.name());
+        by_key.entry(key).or_default().push(component);
+    }
+    let Some(((_, plugin, name), group)) = by_key.iter().find(|(_, g)| g.len() > 1) else {
+        return Ok(());
+    };
+    let paths: Vec<String> = group
+        .iter()
+        .map(|c| format!("{} {}", c.position.kind().as_str(), c.vault_relative_path))
+        .collect();
+    let detail = format!(
+        "duplicate name `{name}` in plugin `{}`: {}. Names are unique within a plugin, \
+         across skills, agents and commands",
+        plugin.unwrap_or_default(),
+        paths.join(", ")
+    );
+    Err(CoreError::refused(refusal::PATH_COLLISION, detail))
 }
 
 /// Whether a note of `kind` must describe itself to publish. A container
@@ -535,15 +514,15 @@ pub(crate) fn needs_description(kind: EntityKind) -> bool {
 fn missing_description(component: &DiscoveredComponent) -> DiscoveryWarning {
     DiscoveryWarning {
         path: component.vault_relative_path.clone(),
-        reason: MISSING_DESCRIPTION_REASON.to_owned(),
+        reason: refusal::MISSING_DESCRIPTION.to_string(),
         detail: format!(
             "`{}` has no `description`; a build refuses it",
-            component.name
+            component.position.name()
         ),
     }
 }
 
-/// Refuses with [`MISSING_DESCRIPTION_REASON`] when `paths` names any note.
+/// Refuses with [`refusal::MISSING_DESCRIPTION`] when `paths` names any note.
 /// A harness reads a component's description to decide when to load it, so
 /// a member without one is not published.
 ///
@@ -556,7 +535,7 @@ pub fn refuse_undescribed<'a>(paths: impl IntoIterator<Item = &'a str>) -> Resul
         return Ok(());
     }
     Err(CoreError::refused(
-        MISSING_DESCRIPTION_REASON,
+        refusal::MISSING_DESCRIPTION,
         format!(
             "{} note(s) have no `description`: {}. A harness reads the \
              description to decide when to load a component. Nothing was written",
@@ -571,8 +550,8 @@ fn read_source(
     vfs: &dyn Vfs,
     vault_root: &Path,
     entry_path: &Path,
-    position: &crate::layout::Position,
-    placed: &BTreeMap<PathBuf, crate::layout::Position>,
+    position: &Position,
+    placed: &BTreeMap<PathBuf, Position>,
     files: &[PathBuf],
 ) -> Result<DiscoveredComponent, CoreError> {
     let source = read_utf8(vfs, entry_path)?;
@@ -581,20 +560,19 @@ fn read_source(
     let kind = position.kind();
     let ours = VaultFrontmatter::take_from(&mut fields, entry_path, kind)?;
     let unknown_keys = unknown_keys(&ours, kind);
-    crate::vault::check_spec_kinds(&mut fields, entry_path, kind)?;
-    let name = position.name().to_owned();
+    crate::note::check_spec_kinds(&mut fields, entry_path, kind)?;
     let description = trimmed_string(&fields, "description").unwrap_or_default();
 
     // The value checks a build makes on this note, so the scan refuses what a
     // build refuses.
     check_values(&mut fields, &ours, entry_path, kind, position.name())?;
     if let Some(refusal) = description_refusal(&description) {
-        return Err(CoreError::malformed(entry_path, refusal));
+        return Err(CoreError::unreadable(entry_path, refusal));
     }
     if let Some(compatibility) = trimmed_string(&fields, "compatibility")
         && let Some(refusal) = compatibility_refusal(&compatibility)
     {
-        return Err(CoreError::malformed(entry_path, refusal));
+        return Err(CoreError::unreadable(entry_path, refusal));
     }
     let bundle_root = entry_path.parent().map(Path::to_path_buf);
     let resources = bundle_root
@@ -607,11 +585,8 @@ fn read_source(
         .map_err(|_| CoreError::PathEscapesRoot(entry_path.to_path_buf()))?;
 
     Ok(DiscoveredComponent {
-        name,
+        position: position.clone(),
         description,
-        kind,
-        plugin: position.plugin().map(str::to_owned),
-        marketplace: (kind != EntityKind::Marketplace).then(|| position.marketplace().to_owned()),
         entry_path: entry_path.to_path_buf(),
         bundle_root,
         resources,
@@ -627,7 +602,7 @@ fn read_source(
 /// not own its components' files and a marketplace does not own its plugins'.
 fn owned_resources(
     files: &[PathBuf],
-    placed: &BTreeMap<PathBuf, crate::layout::Position>,
+    placed: &BTreeMap<PathBuf, Position>,
     dir: &Path,
 ) -> Vec<String> {
     let deeper: Vec<&Path> = placed
@@ -647,7 +622,7 @@ fn owned_resources(
 
 /// A field as discovery reads it: a non-empty string, trimmed. Any other
 /// shape is absence, consistent with
-/// [`crate::vault`]'s rule that a wrong-shaped modeled key falls back rather
+/// [`crate::note`]'s rule that a wrong-shaped modeled key falls back rather
 /// than being consumed.
 fn trimmed_string(fields: &Map<String, Value>, key: &str) -> Option<String> {
     fields
@@ -808,26 +783,22 @@ mod tests {
             ),
         ]);
         let report = scan(&vfs).unwrap();
-        let found: Vec<(&str, EntityKind, Option<&str>, Option<&str>)> = report
+        let found: Vec<(&str, EntityKind, Option<&str>, &str)> = report
             .components
             .iter()
             .map(|c| {
-                (
-                    c.name.as_str(),
-                    c.kind,
-                    c.plugin.as_deref(),
-                    c.marketplace.as_deref(),
-                )
+                let at = &c.position;
+                (at.name(), at.kind(), at.plugin(), at.marketplace())
             })
             .collect();
         assert_eq!(
             found,
             [
-                ("acme", EntityKind::Marketplace, None, None),
-                ("helper", EntityKind::Agent, Some("tools"), Some("acme")),
-                ("review", EntityKind::Skill, Some("tools"), Some("acme")),
-                ("ship", EntityKind::Command, Some("tools"), Some("acme")),
-                ("tools", EntityKind::Plugin, Some("tools"), Some("acme")),
+                ("acme", EntityKind::Marketplace, None, "acme"),
+                ("helper", EntityKind::Agent, Some("tools"), "acme"),
+                ("review", EntityKind::Skill, Some("tools"), "acme"),
+                ("ship", EntityKind::Command, Some("tools"), "acme"),
+                ("tools", EntityKind::Plugin, Some("tools"), "acme"),
             ]
         );
     }
@@ -844,14 +815,14 @@ mod tests {
         let draft = report
             .components
             .iter()
-            .find(|c| c.name == "draft")
+            .find(|c| c.position.name() == "draft")
             .unwrap();
         assert!(draft.lacks_description());
         assert!(
             report
                 .warnings
                 .iter()
-                .any(|w| w.reason == MISSING_DESCRIPTION_REASON && w.is_error())
+                .any(|w| w.reason == refusal::MISSING_DESCRIPTION && w.is_error())
         );
     }
 
@@ -902,13 +873,13 @@ mod tests {
             ),
         ]);
         let report = scan(&vfs).unwrap();
-        let copies: Vec<Option<&str>> = report
+        let copies: Vec<&str> = report
             .components
             .iter()
-            .filter(|c| c.name == "review")
-            .map(|c| c.marketplace.as_deref())
+            .filter(|c| c.position.name() == "review")
+            .map(|c| c.position.marketplace())
             .collect();
-        assert_eq!(copies, [Some("acme"), Some("beta")]);
+        assert_eq!(copies, ["acme", "beta"]);
     }
 
     /// A plugin owns its shared folders, not its components' files, and a
@@ -935,7 +906,7 @@ mod tests {
             report
                 .components
                 .iter()
-                .find(|c| c.name == name && c.kind != EntityKind::Marketplace)
+                .find(|c| c.position.name() == name && c.position.kind() != EntityKind::Marketplace)
                 .unwrap()
                 .resources
                 .clone()
@@ -977,7 +948,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(report.components.iter().any(|c| c.name == "ok"));
+        assert!(report.components.iter().any(|c| c.position.name() == "ok"));
     }
 
     #[test]
@@ -1018,10 +989,10 @@ mod tests {
         let review = report
             .components
             .iter()
-            .find(|c| c.name == "review")
+            .find(|c| c.position.name() == "review")
             .unwrap();
-        assert_eq!(review.kind, EntityKind::Skill);
-        assert_eq!(review.plugin.as_deref(), Some("tools"));
-        assert_eq!(review.marketplace.as_deref(), Some("acme"));
+        assert_eq!(review.position.kind(), EntityKind::Skill);
+        assert_eq!(review.position.plugin(), Some("tools"));
+        assert_eq!(review.position.marketplace(), "acme");
     }
 }

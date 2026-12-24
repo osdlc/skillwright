@@ -127,6 +127,10 @@ build:
 └── marketplaces/
     └── <m>/
         ├── <m>.md                  the marketplace's note
+        ├── shared/                 optional: files several plugins use (rule 18)
+        │   ├── references/
+        │   ├── scripts/
+        │   └── assets/
         └── plugins/
             └── <p>/
                 ├── <p>.md          the plugin's note
@@ -196,7 +200,8 @@ and `assets/` folders. Relative paths resolve from the skill's folder
    an error (section 11), except below a `references/`, `scripts/`, `assets/`
    or never-ship folder, where it is an ordinary folder (rule 17).
 10. One skill may be copied into two marketplaces. Each copy is its own
-    component. There is no shared folder across plugins.
+    component. A file several plugins use goes in the marketplace's `shared/`
+    (rule 18).
 11. `check` warns when a plugin's `version` has no entry in its `CHANGELOG.md`.
 
 ### What a folder may hold
@@ -216,7 +221,8 @@ Some entries are skipped everywhere, and one is an error:
 |---|---|
 | The root | `skillwright.md`, `marketplaces/`, `dist/`. These three may not be symlinks. Anything else is left alone and not read, except the refused names of section 11 case 4. |
 | `marketplaces/` | Marketplace folders only. |
-| `marketplaces/<m>/` | `<m>.md`, `plugins/`. |
+| `marketplaces/<m>/` | `<m>.md`, `shared/`, `plugins/`. |
+| `marketplaces/<m>/shared/` | `references/`, `scripts/`, `assets/`. |
 | `plugins/` | Plugin folders only. |
 | `plugins/<p>/` | `<p>.md`, `CHANGELOG.md`, `references/`, `scripts/`, `assets/`, `skills/`, `agents/`, `commands/`, `hooks/`, and the never-ship folders `src/`, `docs/`, `tests/`, `fixtures/` (rule 15). |
 | `skills/`, `agents/`, `commands/` | Component folders only. |
@@ -283,6 +289,34 @@ So a `README.md` in `marketplaces/` or in `skills/` is an error.
 17. Files inside `references/`, `scripts/`, `assets/` and the never-ship
     folders may be laid out in any folders below them, including folders with
     the structure names of rule 6. `scripts/` keeps each file's exec bit.
+18. `marketplaces/<m>/shared/` holds files that several plugins of the
+    marketplace use, in the same three folders a plugin has.
+    - A plugin uses a shared file by linking it, embedding it or naming it as
+      `${PLUGIN_ROOT}/<path>`, in a component, in its own `references/` or in
+      `hooks/hooks.json`. Nothing else declares it.
+    - Each pack that uses a shared file gets its own copy, at the path the
+      plugin's own file would have: `shared/scripts/x` ships as
+      `<pack>/scripts/x`. So every link stays inside one pack.
+    - A shared file may use other shared files, and they ship with it. It may
+      not link, embed or name by `${PLUGIN_ROOT}/<path>` a plugin's file or
+      component, because it means the same in every plugin.
+    - A shared file ships only for a harness whose pack holds something that
+      uses it. One that only a command uses ships on Claude Code alone.
+    - A shared file no plugin uses ships nowhere, and its links are not
+      checked.
+    - A used shared file and the plugin's own file at one pack path are an
+      error, `path-collision`, that names both. Case is ignored.
+
+    ```text
+    marketplaces/acme/
+    ├── shared/references/attribution.md
+    └── plugins/
+        ├── craft/skills/commit/commit.md    ![[attribution#Rule]]
+        └── sdlc/skills/task/task.md         See [[attribution]].
+    ```
+
+    Both packs hold `references/attribution.md`. `commit` holds the text of the
+    `Rule` section, and `task` links to its own pack's copy.
 
 ## 4. Links, embeds and containment
 
@@ -334,13 +368,14 @@ component's note and to every Markdown file it ships.
 | A file in the plugin's `references/`, `scripts/` or `assets/` | Allowed. Rewritten to its installed path at the pack root. |
 | Another component's note, or a file in its folder, same plugin | Allowed. Rewritten to its installed path. A link to a skill's or command's note also warns (rule 7). |
 | A component the harness's pack does not contain, such as any agent | An error for that harness. |
-| A file in another plugin | Refused. |
+| A file in the marketplace's `shared/` | Allowed. Copied into the pack and rewritten to its path there (section 3 rule 18). |
+| A file in another plugin | Refused. For a file in its `references/`, `scripts/` or `assets/`, the error says to move it to `shared/`. |
 | Anything outside `marketplaces/<m>/` | Refused. |
 
 A call, `/[[name]]`, is not a link and copies nothing. Its scope is the whole
 marketplace (rule 8, decision D2).
 
-3. A name-only link, `[[name]]`, resolves in up to two steps:
+3. A name-only link, `[[name]]`, resolves in up to three steps:
 
    ```mermaid
    flowchart TD
@@ -349,19 +384,25 @@ marketplace (rule 8, decision D2).
      B -- "no match" --> C{"Step 2: the plugin's shared folders and components"}
      B -- "two or more" --> E1["error: names each match"]
      C -- "one match" --> R2["that file or component"]
-     C -- "no match" --> E2["error: link to nothing"]
+     C -- "no match" --> D{"Step 3: the marketplace's shared/"}
      C -- "two or more" --> E3["error: names each match"]
+     D -- "one match" --> R3["that file"]
+     D -- "no match" --> E2["error: link to nothing"]
+     D -- "two or more" --> E4["error: names each match"]
    ```
 
-   - It never resolves outside the plugin.
+   - It never resolves into another plugin. When another plugin's own
+     `references/`, `scripts/` or `assets/` holds the name, the error names
+     that file and says to move it to `shared/`.
    - What each step matches:
 
      | Step | Matches |
      |---|---|
      | 1 | a file at any depth in the linking file's component folder, outside its never-ship folders |
      | 2 | a file at any depth in the plugin's shared `references/`, `scripts/` and `assets/`, and another component by its name only |
+     | 3 | a file at any depth in the marketplace's `shared/` |
 
-   - Neither step searches a never-ship folder, such as `docs/` (section 3 rule 15).
+   - No step searches a never-ship folder, such as `docs/` (section 3 rule 15).
      A name in both `references/` and `docs/` resolves to `references/`. A
      name whose only match is in the component's or the plugin's own
      never-ship folder is refused by rule 10.
@@ -384,7 +425,8 @@ marketplace (rule 8, decision D2).
        extension may leave out `.md`, and one with an extension may not.
    - `[[setup]]` matches the component `setup` in step 2.
    - A file that belongs to no component, such as one in the plugin's shared
-     `references/`, has no step 1. It starts at step 2.
+     `references/`, has no step 1. It starts at step 2. A file in the
+     marketplace's `shared/` starts at step 3.
 
    An example. `author.md` contains:
 
@@ -567,7 +609,7 @@ harness's own form (decision D9).
 
     | Path | Names |
     |---|---|
-    | `scripts/tool` | the plugin's shared `scripts/tool` |
+    | `scripts/tool` | the plugin's shared `scripts/tool`, or `scripts/tool` in the marketplace's `shared/` when the plugin has none |
     | `skills/setup/scripts/run.sh` | the `setup` skill's `scripts/run.sh` |
     | `commands/deploy.md` | the `deploy` command's note |
 
@@ -728,8 +770,8 @@ fenced block whose info string comes from its extension (rule 10).
 ### What may be embedded
 
 1. The target resolves by the scope rules of section 4: the embedding file's
-   own component folder, then the plugin's shared folders and components. An
-   embed outside that scope is refused with the same error as a link.
+   own component folder, then the plugin's shared folders and components, then
+   the marketplace's `shared/`. An embed outside that scope is refused with the same error as a link.
 2. The target's type decides what is inlined:
 
    | Target | Result |
@@ -977,6 +1019,7 @@ pack folder from the table above.
 | The plugin's manifest, from `<p>.md` | The harness's manifest path in `<pack>`. For Pi this is `package.json`, which Pi treats as optional; skillwright always writes it. | All |
 | `plugins/<p>/CHANGELOG.md` | `<pack>/CHANGELOG.md`, byte for byte | All |
 | `plugins/<p>/references/`, `scripts/`, `assets/` | `<pack>/references/`, `<pack>/scripts/`, `<pack>/assets/` | All |
+| A file in `marketplaces/<m>/shared/` that the plugin uses | The same place as the plugin's own: `<pack>/references/`, `<pack>/scripts/` or `<pack>/assets/` | Each whose pack holds something that uses it (section 3 rule 18) |
 | `skills/<s>/<s>.md` | `<pack>/skills/<s>/SKILL.md`, compiled | All. Cursor and Pi name the folder `<p>-<s>` unless `naming: bare` is set for them (section 8 rule 6). |
 | `skills/<s>/references/`, `scripts/`, `assets/` | The same names inside the skill's folder | All |
 | `commands/<c>/<c>.md` | `<pack>/commands/<c>.md`, compiled | Claude Code only |
@@ -1118,6 +1161,7 @@ and prints the expected layout:
 ├── skillwright.md                   build settings and shared defaults
 └── marketplaces/<m>/
     ├── <m>.md
+    ├── shared/                      files several plugins use: references/, scripts/, assets/
     └── plugins/<p>/
         ├── <p>.md
         ├── skills/<s>/<s>.md   (also agents/, commands/)
@@ -1199,7 +1243,7 @@ own root copies it there, for example in CI.
 **Decided.** A call looks across the whole marketplace. `/[[review]]` finds
 `review` in any plugin of the marketplace. A name two plugins share is an
 error that names both plugins; rename one. Links and embeds stay within the
-plugin.
+plugin and the marketplace's `shared/`.
 
 **Why.**
 
@@ -1261,7 +1305,8 @@ plugin's pack.
   (harness-reference: `Claude Code Plugin manifest fields`).
 - Keeping the lists would mean two settings with their own path checks, and
   `plugin: tools` would need a marketplace prefix to be unambiguous.
-- The cost: a file shared by several plugins is copied into each.
+- A file shared by several plugins lives once in the marketplace's `shared/`,
+  and the build copies it into each pack that uses it (section 3 rule 18).
 - A file built from source outside the plugin no longer needs a copy rule.
   The author's build step writes it into the plugin's `scripts/`,
   `references/` or `assets/`, and skillwright copies it from there (section 3

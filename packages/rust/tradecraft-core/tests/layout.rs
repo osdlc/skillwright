@@ -3,9 +3,10 @@
 
 use std::path::Path;
 
+use tradecraft_core::vfs::{Expect, VfsError, WriteIfGuarantee, WriteOutcome};
 use tradecraft_core::{
-    CoreError, EntityKind, ExportMode, MemVfs, VaultRequest, Vfs, build_vault, check_vault_root,
-    discover_components, find_vault_root, load_vault, read_layout,
+    BuildScope, CoreError, EntityKind, ExportMode, MemVfs, NativeVfs, VaultRequest, Vfs,
+    build_vault, check_vault_root, discover_components, find_vault_root, load_vault, read_layout,
 };
 
 /// `build_vault` over the one marketplace a request covers: its report.
@@ -89,17 +90,18 @@ fn listed(vfs: &MemVfs) -> Vec<String> {
         .iter()
         .filter(|c| {
             matches!(
-                c.kind,
+                c.position.kind(),
                 EntityKind::Skill | EntityKind::Agent | EntityKind::Command
             )
         })
         .map(|c| {
+            let at = &c.position;
             format!(
                 "{}/{}/{:?}/{}",
-                c.marketplace.as_deref().unwrap_or("-"),
-                c.plugin.as_deref().unwrap_or("-"),
-                c.kind,
-                c.name
+                at.marketplace(),
+                at.plugin().unwrap_or("-"),
+                at.kind(),
+                at.name()
             )
         })
         .collect();
@@ -154,8 +156,8 @@ fn files_beside_the_root_file_are_not_read_and_a_build_leaves_them() {
         .iter()
         .map(|rel| vfs.read_file(&Path::new("/v").join(rel)).unwrap())
         .collect();
-    let loaded = load_vault(&vfs, Path::new("/v"), None).unwrap();
-    let request = loaded.vault_request(&loaded.marketplaces[0], ExportMode::Build);
+    let loaded = load_vault(&vfs, Path::new("/v"), &BuildScope::Vault).unwrap();
+    let request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
     export(&vfs, &request).unwrap();
     assert!(vfs.exists(Path::new("/v/dist/acme")));
     let after: Vec<Vec<u8>> = ["README.md", "notes/plain.md", "notes/marketplaces/x/x.md"]
@@ -529,8 +531,8 @@ fn node_modules_is_skipped_in_a_plugin_and_a_skill() {
 /// Builds the first marketplace of the vault at `/v`. Returns each warning
 /// as `path: reason: detail`, and every file written under `dist/`.
 fn build(vfs: &MemVfs) -> (Vec<String>, Vec<String>) {
-    let loaded = load_vault(vfs, Path::new("/v"), None).unwrap();
-    let request = loaded.vault_request(&loaded.marketplaces[0], ExportMode::Build);
+    let loaded = load_vault(vfs, Path::new("/v"), &BuildScope::Vault).unwrap();
+    let request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
     let report = export(vfs, &request).unwrap();
     let warnings = report
         .warnings
@@ -743,7 +745,7 @@ fn case_7_removed_build_keys_are_reported_together() {
     }
     // `load_vault` stops on the same report.
     let vfs = vault_of(&files);
-    let err = load_vault(&vfs, Path::new("/v"), None).unwrap_err();
+    let err = load_vault(&vfs, Path::new("/v"), &BuildScope::Vault).unwrap_err();
     assert_eq!(err.to_string(), said);
 }
 
@@ -757,7 +759,7 @@ fn case_7_build_namespace_is_refused() {
     let said = refusal(&vault_of(&files));
     assert!(said.contains("`build.namespace`"), "{said}");
     let vfs = vault_of(&files);
-    let err = load_vault(&vfs, Path::new("/v"), None).unwrap_err();
+    let err = load_vault(&vfs, Path::new("/v"), &BuildScope::Vault).unwrap_err();
     assert_eq!(err.to_string(), said);
 }
 
@@ -800,10 +802,10 @@ fn case_7_packs_in_a_marketplace_or_plugin_block_is_refused() {
         files.retain(|(path, _)| path != note);
         files.push((note.to_owned(), text));
         let mut request = VaultRequest::new("/v");
-        request.mode = ExportMode::Check;
+        request.options.mode = ExportMode::Check;
         // A check lists the refusal in its report.
         let report = build_vault(&vault_of(&files), &request).unwrap();
-        let said = &report.refused[0].error;
+        let said = &report.refused[0].detail;
         assert!(said.contains(&format!("`{at}.packs`")), "{note}: {said}");
         assert!(said.contains("removed"), "{note}: {said}");
         assert!(said.contains(note), "{note}: {said}");
@@ -895,7 +897,7 @@ fn a_symlink_is_read_when_its_target_stays_in_the_marketplace() {
     // A folder link that holds itself would never end.
     std::os::unix::fs::symlink(&tools, tools.join("references/loop")).unwrap();
     let err = read_layout(&vfs, &tmp).unwrap_err();
-    assert!(matches!(err, CoreError::Refused(_)), "{err}");
+    assert!(matches!(err, CoreError::Refused { .. }), "{err}");
     assert!(
         err.to_string().contains("a folder the walk is inside"),
         "{err}"
@@ -933,9 +935,122 @@ fn sibling_folder_links_that_lead_back_are_refused() {
 
     let err = read_layout(&tradecraft_core::NativeVfs, &tmp).unwrap_err();
     std::fs::remove_dir_all(&tmp).unwrap();
-    assert!(matches!(err, CoreError::Refused(_)), "{err}");
+    assert!(matches!(err, CoreError::Refused { .. }), "{err}");
     assert!(
         err.to_string().contains("a folder the walk is inside"),
+        "{err}"
+    );
+}
+
+/// The host on disk, except that it cannot resolve the path ending in the
+/// given suffix.
+#[cfg(unix)]
+struct DeniedMarket(&'static str);
+
+#[cfg(unix)]
+impl Vfs for DeniedMarket {
+    fn read_file(&self, path: &Path) -> Result<Vec<u8>, VfsError> {
+        NativeVfs.read_file(path)
+    }
+    fn read_dir(&self, path: &Path) -> Result<Vec<tradecraft_core::DirEntry>, VfsError> {
+        NativeVfs.read_dir(path)
+    }
+    fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<(), VfsError> {
+        NativeVfs.write_file(path, bytes)
+    }
+    fn create_dir_all(&self, path: &Path) -> Result<(), VfsError> {
+        NativeVfs.create_dir_all(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        NativeVfs.exists(path)
+    }
+    fn metadata(&self, path: &Path) -> Result<tradecraft_core::vfs::Metadata, VfsError> {
+        NativeVfs.metadata(path)
+    }
+    fn is_executable(&self, path: &Path) -> bool {
+        NativeVfs.is_executable(path)
+    }
+    fn set_executable(&self, path: &Path, yes: bool) -> Result<(), VfsError> {
+        NativeVfs.set_executable(path, yes)
+    }
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), VfsError> {
+        NativeVfs.rename(from, to)
+    }
+    fn remove(&self, path: &Path) -> Result<(), VfsError> {
+        NativeVfs.remove(path)
+    }
+    fn write_if(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expect: Expect<'_>,
+    ) -> Result<WriteOutcome, VfsError> {
+        NativeVfs.write_if(path, bytes, expect)
+    }
+    fn write_if_guarantee(&self) -> WriteIfGuarantee {
+        NativeVfs.write_if_guarantee()
+    }
+    fn is_symlink(&self, path: &Path) -> bool {
+        NativeVfs.is_symlink(path)
+    }
+    fn sees_links(&self) -> bool {
+        true
+    }
+    fn read_link(&self, path: &Path) -> Result<std::path::PathBuf, VfsError> {
+        NativeVfs.read_link(path)
+    }
+    fn canonicalize(&self, path: &Path) -> Result<std::path::PathBuf, VfsError> {
+        if path.ends_with(self.0) {
+            let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+            return Err(VfsError::io(path, denied));
+        }
+        NativeVfs.canonicalize(path)
+    }
+}
+
+/// Reads a vault of one plugin, `tools`, with an empty `references/`, after
+/// `links` adds to the plugin folder it is given, through a host that cannot
+/// resolve the path ending in `denied`. The refusal.
+#[cfg(unix)]
+fn denied_layout(denied: &'static str, links: impl FnOnce(&Path)) -> CoreError {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tools = root.join("marketplaces/acme/plugins/tools");
+    std::fs::create_dir_all(tools.join("references")).unwrap();
+    std::fs::write(root.join("skillwright.md"), ROOT).unwrap();
+    std::fs::write(root.join("marketplaces/acme/acme.md"), NOTE).unwrap();
+    std::fs::write(tools.join("tools.md"), NOTE).unwrap();
+    links(&tools);
+    read_layout(&DeniedMarket(denied), root).unwrap_err()
+}
+
+/// A host that cannot resolve the folder a symlink must stay inside refuses
+/// the vault as an unsafe path; it does not fail with a bare host error.
+#[cfg(unix)]
+#[test]
+fn a_symlink_whose_scope_cannot_be_resolved_is_refused() {
+    let err = denied_layout("marketplaces/acme", |tools| {
+        std::fs::write(tools.join("references/x.md"), "x").unwrap();
+        std::os::unix::fs::symlink(tools.join("references/x.md"), tools.join("references/y.md"))
+            .unwrap();
+    });
+    assert!(
+        err.to_string().starts_with("refused: unsafe-path: "),
+        "{err}"
+    );
+}
+
+/// The walk-ancestor check refuses the same way when a folder the walk is
+/// inside cannot be resolved.
+#[cfg(unix)]
+#[test]
+fn a_walk_ancestor_that_cannot_be_resolved_is_refused() {
+    let err = denied_layout("plugins/tools/references", |tools| {
+        std::fs::create_dir_all(tools.join("other")).unwrap();
+        std::os::unix::fs::symlink(tools.join("other"), tools.join("references/y")).unwrap();
+    });
+    assert!(
+        err.to_string().starts_with("refused: unsafe-path: "),
         "{err}"
     );
 }
@@ -1028,8 +1143,8 @@ fn a_symlinked_folder_in_a_skill_builds() {
     .unwrap();
 
     let vfs = tradecraft_core::NativeVfs;
-    let result = load_vault(&vfs, &tmp, None).and_then(|loaded| {
-        let request = loaded.vault_request(&loaded.marketplaces[0], ExportMode::Build);
+    let result = load_vault(&vfs, &tmp, &BuildScope::Vault).and_then(|loaded| {
+        let request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
         export(&vfs, &request)
     });
     let shipped = tmp.join("dist/acme/.claude-plugin/packs/tools/skills/review/references/x.md");

@@ -24,17 +24,17 @@ use tradecraft_core::discover::discover_in;
 use tradecraft_core::layout::MARKETPLACES_DIR;
 use tradecraft_core::{
     BumpLevel, CoreError, DiscoveredComponent, EntityKind, ExportMode, ExportReport, ExportUnit,
-    NativeVfs, PatchScheme, ROOT_FILE, UnitStatus, VaultReport, VaultRequest, Vfs, build_vault,
-    dist_dir, is_vault_root, next_version, owned_paths, packs_path, parse_semver,
-    plugin_manifest_path, read_version, set_version,
+    Harness, LoadedVault, NativeVfs, PatchScheme, ROOT_FILE, UnitStatus, VaultReport, VaultRequest,
+    Vfs, build_vault, dist_dir, is_vault_root, next_version, owned_paths, parse_semver,
+    read_version, refusal, set_version,
 };
 use typed_git::{Git, GitFailure, LsTreeOptions, RestoreOptions};
 
 use crate::ctx::CommandContext;
-use crate::exit::{EXIT_OK, EXIT_REFUSED, refused, usage_error};
+use crate::exit::{EXIT_OK, EXIT_REFUSED, failed, refused, usage_error};
 use crate::prompt::confirm_write;
-use crate::report::{normalize_thrown_reason, print_json};
-use crate::resolve::{CommonFlags, ResolvedRun, resolve_at, resolve_run};
+use crate::report::{dry_run_notice, print_json};
+use crate::resolve::{CommonFlags, resolve_at, resolve_run};
 
 /// The resolved flags of `skillwright bump`.
 pub struct BumpFlags {
@@ -102,13 +102,6 @@ fn write_row(ctx: &mut CommandContext<'_>, json: bool, row: &Row) -> Result<(), 
     }
 }
 
-fn bump_failed(err: &mut dyn std::io::Write, e: impl std::fmt::Display) -> i32 {
-    refused(
-        err,
-        &format!("bump failed: {}", normalize_thrown_reason(&e.to_string())),
-    )
-}
-
 /// The version a bump sets, or `None` for a current version that is not
 /// plain semver or has no room at `level`. `now` is the UTC time as
 /// `YYYYMMDDHHMMSS`, read only by [`PatchScheme::Timestamp`].
@@ -157,6 +150,14 @@ struct VersionNote {
     rel: String,
 }
 
+/// The reason on a row whose `version` is not semver.
+fn non_semver_reason(current: &str) -> String {
+    format!(
+        "{}: `version` reads `{current}`",
+        refusal::NON_SEMVER.as_str()
+    )
+}
+
 fn plan_bump(
     note: VersionNote,
     level: BumpLevel,
@@ -165,8 +166,9 @@ fn plan_bump(
 ) -> Result<Planned, String> {
     let VersionNote { path, rel } = note;
     let bytes = NativeVfs.read_file(&path).map_err(|e| e.to_string())?;
-    let source = String::from_utf8(bytes).map_err(|e| format!("{rel} is not valid UTF-8: {e}"))?;
-    let found = read_version(&source).map_err(|e| e.to_string())?;
+    let source = String::from_utf8(bytes)
+        .map_err(|e| CoreError::unreadable(&rel, format!("not UTF-8: {e}")).reason())?;
+    let found = read_version(&source).map_err(|e| e.reason())?;
     let versioned = found.is_some();
     // No version key in either shape is not a refusal — the core's stated
     // default is what a bump starts from.
@@ -183,7 +185,7 @@ fn plan_bump(
 }
 
 fn write_bump(planned: &Planned, new: &str) -> Result<(), String> {
-    let edited = set_version(&planned.source, new).map_err(|e| e.to_string())?;
+    let edited = set_version(&planned.source, new).map_err(|e| e.reason())?;
     NativeVfs
         .write_file(&planned.entry_path, edited.as_bytes())
         .map_err(|e| e.to_string())
@@ -191,24 +193,21 @@ fn write_bump(planned: &Planned, new: &str) -> Result<(), String> {
 
 /// Run `skillwright bump` and return the exit code.
 pub fn run_bump(flags: &BumpFlags, ctx: &mut CommandContext<'_>) -> i32 {
-    let run = match resolve_run(
+    let loaded = match resolve_run(
         &flags.common,
         flags.marketplace.as_deref(),
         &ctx.cwd,
         ctx.err,
     ) {
-        Ok(run) => run,
+        Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    let scan = match discover_in(&NativeVfs, &run.loaded.layout) {
+    let scan = match discover_in(&NativeVfs, &loaded.layout) {
         Ok(scan) => scan,
         Err(err) => {
             return refused(
                 ctx.err,
-                &format!(
-                    "the vault scan could not complete: {}",
-                    normalize_thrown_reason(&err.to_string())
-                ),
+                &format!("the vault scan could not complete: {}", err.reason()),
             );
         }
     };
@@ -217,14 +216,11 @@ pub fn run_bump(flags: &BumpFlags, ctx: &mut CommandContext<'_>) -> i32 {
         .components
         .iter()
         .filter(|c| {
-            c.kind == EntityKind::Plugin
-                && c.marketplace
-                    .as_deref()
-                    .is_some_and(|m| run.loaded.marketplace(m).is_some())
+            c.position.kind() == EntityKind::Plugin
+                && loaded.marketplace(c.position.marketplace()).is_some()
         })
         .collect();
-    let scheme = run
-        .loaded
+    let scheme = loaded
         .settings
         .build
         .bump
@@ -237,11 +233,11 @@ pub fn run_bump(flags: &BumpFlags, ctx: &mut CommandContext<'_>) -> i32 {
             Ok(note) => run_one(flags, ctx, plugin, note, scheme),
             Err(message) => usage_error(ctx.err, &message),
         },
-        (None, None) => match (flags.marketplace.as_deref(), run.marketplaces()) {
+        (None, None) => match (flags.marketplace.as_deref(), loaded.marketplaces.as_slice()) {
             (Some(_), [market]) => {
                 let note = VersionNote {
                     path: market.note.clone(),
-                    rel: vault_relative(&run.vault, &market.note),
+                    rel: vault_relative(&loaded.root, &market.note),
                 };
                 run_one(flags, ctx, &market.name, note, scheme)
             }
@@ -250,7 +246,7 @@ pub fn run_bump(flags: &BumpFlags, ctx: &mut CommandContext<'_>) -> i32 {
                 "bump takes a plugin name, --marketplace or --changed-since",
             ),
         },
-        (None, Some(since)) => run_changed(flags, ctx, &run, &plugins, since, scheme),
+        (None, Some(since)) => run_changed(flags, ctx, &loaded, &plugins, since, scheme),
         _ => usage_error(
             ctx.err,
             "bump takes a plugin name or --changed-since, and not both",
@@ -267,10 +263,13 @@ fn vault_relative(root: &Path, path: &Path) -> String {
 
 /// The note of the plugin `name`, or why there is none to bump.
 fn plugin_note(plugins: &[&DiscoveredComponent], name: &str) -> Result<VersionNote, String> {
-    let matches: Vec<&&DiscoveredComponent> = plugins.iter().filter(|c| c.name == name).collect();
+    let matches: Vec<&&DiscoveredComponent> = plugins
+        .iter()
+        .filter(|c| c.position.name() == name)
+        .collect();
     match matches.as_slice() {
         [] => {
-            let names: BTreeSet<&str> = plugins.iter().map(|c| c.name.as_str()).collect();
+            let names: BTreeSet<&str> = plugins.iter().map(|c| c.position.name()).collect();
             let held = if names.is_empty() {
                 "none".to_owned()
             } else {
@@ -316,10 +315,10 @@ fn run_one(
     let plugin = label;
     let planned = match plan_bump(note, flags.level, scheme, utc_now_stamp()) {
         Ok(planned) => planned,
-        Err(err) => return bump_failed(ctx.err, err),
+        Err(err) => return failed(ctx.err, "bump", &err),
     };
     let Some(new) = planned.new.clone() else {
-        let reason = format!("non-semver: `version` reads `{}`", planned.current);
+        let reason = non_semver_reason(&planned.current);
         let row = Row::refused(plugin, &planned.rel, &planned.current, reason).single();
         if let Err(code) = write_row(ctx, flags.json, &row) {
             return code;
@@ -335,10 +334,7 @@ fn run_one(
             return code;
         }
         if !flags.quiet {
-            let _ = writeln!(
-                ctx.err,
-                "dry run — reporting the bump this run would make; nothing will be written"
-            );
+            dry_run_notice(ctx, "the bump this run would make");
         }
         return EXIT_OK;
     }
@@ -355,7 +351,7 @@ fn run_one(
     }
 
     if let Err(err) = write_bump(&planned, &new) {
-        return bump_failed(ctx.err, err);
+        return failed(ctx.err, "bump", &err);
     }
 
     let row = Row::bumped(plugin, planned, "written", new).single();
@@ -370,13 +366,13 @@ fn run_one(
 
 /// What the comparison against the baseline says about one plugin.
 #[derive(Debug, Default)]
-struct Verdict<'a> {
+struct Verdict {
     /// Its members differ and its version has not moved, in some root.
     bump: bool,
     /// Anything of it differs, in some root.
     drift: bool,
     /// The harness roots the render holds it in.
-    roots: Vec<&'a str>,
+    roots: Vec<Harness>,
 }
 
 /// Why a drifted, versioned plugin is not bumped: the `reason` token of a
@@ -410,13 +406,11 @@ impl Skip {
 
     /// Read the baseline's own manifests of `plugin` in `roots` to tell the
     /// three causes apart.
-    fn of(baseline: &Path, roots: &[&str], plugin: &str, current: &str) -> Skip {
+    fn of(baseline: &Path, roots: &[Harness], plugin: &str, current: &str) -> Skip {
         let mut held = false;
         for root in roots {
-            let (Some(packs), Some(manifest)) = (packs_path(root), plugin_manifest_path(root))
-            else {
-                continue;
-            };
+            let format = root.format();
+            let (packs, manifest) = (format.policy.packs, format.plugin_manifest);
             let Ok(bytes) = std::fs::read(baseline.join(packs).join(plugin).join(manifest)) else {
                 continue;
             };
@@ -437,11 +431,10 @@ impl Skip {
 }
 
 /// Whether `dir` holds a plugin manifest for any of `roots`.
-fn holds_a_plugin_manifest(dir: &Path, roots: &[&str]) -> bool {
+fn holds_a_plugin_manifest(dir: &Path, roots: &[Harness]) -> bool {
     roots.iter().any(|root| {
-        let (Some(packs), Some(manifest)) = (packs_path(root), plugin_manifest_path(root)) else {
-            return false;
-        };
+        let format = root.format();
+        let (packs, manifest) = (format.policy.packs, format.plugin_manifest);
         std::fs::read_dir(dir.join(packs)).is_ok_and(|entries| {
             entries
                 .flatten()
@@ -452,9 +445,9 @@ fn holds_a_plugin_manifest(dir: &Path, roots: &[&str]) -> bool {
 
 /// The one marketplace's report from a request for one, or what refused it.
 fn one_report(report: Result<VaultReport, CoreError>) -> Result<ExportReport, String> {
-    let mut report = report.map_err(|err| err.to_string())?;
+    let mut report = report.map_err(|err| err.reason())?;
     if let Some(refusal) = report.refused.pop() {
-        return Err(refusal.error);
+        return Err(refusal.reason());
     }
     report
         .marketplaces
@@ -466,22 +459,23 @@ fn one_report(report: Result<VaultReport, CoreError>) -> Result<ExportReport, St
 fn run_changed(
     flags: &BumpFlags,
     ctx: &mut CommandContext<'_>,
-    run: &ResolvedRun,
+    loaded: &LoadedVault,
     plugins: &[&DiscoveredComponent],
     since: &str,
     scheme: PatchScheme,
 ) -> i32 {
     // Each request compares with its baseline once that resolves.
-    let requests: Vec<(&str, VaultRequest)> = run
-        .marketplaces()
+    let requests: Vec<(&str, VaultRequest)> = loaded
+        .marketplaces
         .iter()
         .map(|m| {
-            let mut request = run.loaded.vault_request(m, ExportMode::Check);
-            request.harnesses.clone_from(&flags.harnesses);
+            let mut request = VaultRequest::for_marketplace(&loaded.root, &m.name);
+            request.options.mode = ExportMode::Check;
+            request.options.harnesses.clone_from(&flags.harnesses);
             (m.name.as_str(), request)
         })
         .collect();
-    let baseline = match Baseline::resolve(since, run, &flags.harnesses, ctx) {
+    let baseline = match Baseline::resolve(since, loaded, &flags.harnesses, ctx) {
         Ok(baseline) => baseline,
         Err(code) => return code,
     };
@@ -489,10 +483,10 @@ fn run_changed(
     let now = utc_now_stamp();
     let mut rows: Vec<Row> = Vec::new();
     for (market, mut request) in requests {
-        request.compare_with = Some(baseline.root(market));
-        let mut roots: Vec<&str> = match owned_paths(&run.loaded.settings, &request.harnesses) {
+        request.options.compare_with = Some(baseline.root(market));
+        let mut roots: Vec<Harness> = match owned_paths(&loaded.settings, &flags.harnesses) {
             Ok(owned) => owned.into_iter().map(|(root, _)| root).collect(),
-            Err(err) => return refused(ctx.err, normalize_thrown_reason(&err.to_string())),
+            Err(err) => return refused(ctx.err, &err.reason()),
         };
         roots.dedup();
         if let Baseline::Dir(dir) = &baseline
@@ -500,12 +494,12 @@ fn run_changed(
         {
             let expected: Vec<String> = roots
                 .iter()
-                .filter_map(|root| {
-                    Some(format!(
+                .map(|root| {
+                    let format = root.format();
+                    format!(
                         "{}/<plugin>/{}",
-                        packs_path(root)?,
-                        plugin_manifest_path(root)?
-                    ))
+                        format.policy.packs, format.plugin_manifest
+                    )
                 })
                 .collect();
             return refused(
@@ -519,15 +513,7 @@ fn run_changed(
         }
         let report = match one_report(build_vault(&NativeVfs, &request)) {
             Ok(report) => report,
-            Err(err) => {
-                return refused(
-                    ctx.err,
-                    &format!(
-                        "comparing against `{since}` failed: {}",
-                        normalize_thrown_reason(&err)
-                    ),
-                );
-            }
+            Err(err) => return failed(ctx.err, &format!("comparing against `{since}`"), &err),
         };
 
         let mut verdicts: BTreeMap<&str, Verdict> = BTreeMap::new();
@@ -542,15 +528,15 @@ fn run_changed(
             {
                 let verdict = verdicts.entry(name.as_str()).or_default();
                 verdict.bump |= version_bump_suggestion.is_some();
-                verdict.drift |= *status == UnitStatus::Drift;
-                verdict.roots.push(root.as_str());
+                verdict.drift |= *status == UnitStatus::Differs;
+                verdict.roots.push(*root);
             }
         }
 
         for (name, verdict) in verdicts {
             let note = plugins
                 .iter()
-                .find(|c| c.name == name && c.marketplace.as_deref() == Some(market));
+                .find(|c| c.position.name() == name && c.position.marketplace() == market);
             let Some(note) = note else {
                 let reason = format!("`{name}` has no note to bump; add one with a `version`");
                 let mut row = Row::refused(name, "", "", reason);
@@ -563,7 +549,7 @@ fn run_changed(
             };
             let planned = match plan_bump(plugin_version_note(note), flags.level, scheme, now) {
                 Ok(planned) => planned,
-                Err(err) => return bump_failed(ctx.err, err),
+                Err(err) => return failed(ctx.err, "bump", &err),
             };
             // A note with no version key has no version to have moved, so any
             // drift is a change.
@@ -581,7 +567,7 @@ fn run_changed(
                 row.explain = Some(skip.text());
                 row
             } else if planned.new.is_none() {
-                let reason = format!("non-semver: `version` reads `{}`", planned.current);
+                let reason = non_semver_reason(&planned.current);
                 Row::refused(name, &planned.rel, &planned.current, reason)
             } else {
                 Row::bump(name, planned)
@@ -625,10 +611,7 @@ fn run_changed(
             // written still reach the report.
             if let Err(err) = write_bump(planned, &new) {
                 row.status = "refused";
-                row.reason = Some(format!(
-                    "the write failed: {}",
-                    normalize_thrown_reason(&err)
-                ));
+                row.reason = Some(format!("the write failed: {err}"));
                 continue;
             }
             row.status = "written";
@@ -650,10 +633,7 @@ fn run_changed(
         }
     }
     if flags.dry_run && !flags.quiet {
-        let _ = writeln!(
-            ctx.err,
-            "dry run — reporting the bumps this run would make; nothing will be written"
-        );
+        dry_run_notice(ctx, "the bumps this run would make");
     }
     if !flags.quiet {
         let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
@@ -819,13 +799,13 @@ impl Baseline {
     /// A directory holds one marketplace, so a run over several is refused.
     fn resolve(
         since: &str,
-        run: &ResolvedRun,
+        loaded: &LoadedVault,
         harnesses: &BTreeSet<String>,
         ctx: &mut CommandContext<'_>,
     ) -> Result<Baseline, i32> {
         let as_dir = crate::config::resolve_against_cwd(since, &ctx.cwd);
         if as_dir.is_dir() {
-            if let [_, _, ..] = run.marketplaces() {
+            if let [_, _, ..] = loaded.marketplaces.as_slice() {
                 return Err(usage_error(
                     ctx.err,
                     &format!(
@@ -835,7 +815,7 @@ impl Baseline {
             }
             return Ok(Baseline::Dir(as_dir));
         }
-        BuiltRef::build(since, run, harnesses, ctx).map(Baseline::Built)
+        BuiltRef::build(since, loaded, harnesses, ctx).map(Baseline::Built)
     }
 }
 
@@ -865,7 +845,7 @@ struct BuiltRef {
 impl BuiltRef {
     fn build(
         since: &str,
-        run: &ResolvedRun,
+        loaded: &LoadedVault,
         harnesses: &BTreeSet<String>,
         ctx: &mut CommandContext<'_>,
     ) -> Result<BuiltRef, i32> {
@@ -875,7 +855,7 @@ impl BuiltRef {
                 &format!("--changed-since `{since}`: {why}"),
             ))
         };
-        let root = run.vault.canonicalize().unwrap_or(run.vault.clone());
+        let root = loaded.root.canonicalize().unwrap_or(loaded.root.clone());
         let repo = match Git::new(&root).top_level() {
             Ok(Some(top)) => top,
             Ok(None) => {
@@ -963,34 +943,26 @@ impl BuiltRef {
         // The ref's refusal names the temporary checkout, so it is said as
         // this flag's failure.
         let mut said: Vec<u8> = Vec::new();
-        let base_run = match resolve_at(base_root, None, &mut said) {
-            Ok(base_run) => base_run,
+        let base = match resolve_at(base_root, None, &mut said) {
+            Ok(base) => base,
             Err(_) => {
                 let said = String::from_utf8_lossy(&said);
                 return fail(ctx, format!("building it failed: {}", said.trim_end()));
             }
         };
-        for market in run.marketplaces() {
+        for market in &loaded.marketplaces {
             let out = dist_dir(base_root, &market.name);
             // A marketplace the ref does not hold has an empty baseline.
-            let Some(base_market) = base_run.loaded.marketplace(&market.name) else {
+            let Some(base_market) = base.marketplace(&market.name) else {
                 if let Err(err) = std::fs::create_dir_all(&out) {
                     return fail(ctx, format!("cannot create {}: {err}", out.display()));
                 }
                 continue;
             };
-            let mut request = base_run
-                .loaded
-                .vault_request(base_market, ExportMode::Build);
-            request.harnesses.clone_from(harnesses);
+            let mut request = VaultRequest::for_marketplace(&base.root, &base_market.name);
+            request.options.harnesses.clone_from(harnesses);
             if let Err(err) = build_vault(&NativeVfs, &request) {
-                return fail(
-                    ctx,
-                    format!(
-                        "building it failed: {}",
-                        normalize_thrown_reason(&err.to_string())
-                    ),
-                );
+                return fail(ctx, format!("building it failed: {}", err.reason()));
             }
         }
         Ok(built)
@@ -1253,6 +1225,29 @@ impl Drop for BuiltRef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A note that is not UTF-8 fails its bump, named by its vault-relative
+    /// path. Discovery skips such a note, so only a note that changes after
+    /// discovery reaches this read.
+    #[test]
+    fn a_note_that_is_not_utf8_is_named_by_its_vault_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("widget.md");
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        let note = VersionNote {
+            path,
+            rel: "marketplaces/acme/plugins/widget/widget.md".to_owned(),
+        };
+        let Err(reason) = plan_bump(note, BumpLevel::Patch, PatchScheme::Increment, 0) else {
+            panic!("a non-UTF-8 note must not plan");
+        };
+        assert!(
+            reason.starts_with(
+                "unreadable-note: marketplaces/acme/plugins/widget/widget.md: not UTF-8"
+            ),
+            "{reason}"
+        );
+    }
 
     /// One run's prune never takes the lock of a claim in progress.
     #[test]

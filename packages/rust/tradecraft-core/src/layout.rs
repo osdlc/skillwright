@@ -7,6 +7,7 @@
 //! ├── dist/
 //! └── marketplaces/<m>/
 //!     ├── <m>.md
+//!     ├── shared/              (references/, scripts/, assets/)
 //!     └── plugins/<p>/
 //!         ├── <p>.md
 //!         ├── skills/<s>/<s>.md   (also agents/, commands/)
@@ -21,8 +22,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::CoreError;
 use crate::frontmatter::EntityKind;
+use crate::refusal;
 use crate::settings::ROOT_FILE;
 use crate::vfs::Vfs;
 
@@ -34,6 +38,9 @@ pub const DIST_DIR: &str = "dist";
 
 /// The folder of a marketplace that holds its plugins.
 pub const PLUGINS_DIR: &str = "plugins";
+
+/// The folder of a marketplace that holds the files its plugins share.
+pub const SHARED_DIR: &str = "shared";
 
 /// The folder of a plugin that holds its hooks file.
 pub const HOOKS_DIR: &str = "hooks";
@@ -89,13 +96,11 @@ pub const EXPECTED_LAYOUT: &str = "\
 ├── skillwright.md                   build settings and shared defaults
 └── marketplaces/<m>/
     ├── <m>.md
+    ├── shared/                      files several plugins use: references/, scripts/, assets/
     └── plugins/<p>/
         ├── <p>.md
         ├── skills/<s>/<s>.md   (also agents/, commands/)
         └── hooks/hooks.json";
-
-/// The reason token of a layout refusal.
-pub const LAYOUT_REASON: &str = "layout";
 
 /// The kind a component folder (`skills`, `agents`, `commands`) holds.
 pub fn kind_dir(name: &str) -> Option<EntityKind> {
@@ -169,12 +174,10 @@ pub fn check_vault_root(vfs: &dyn Vfs, dir: &Path) -> Result<(), CoreError> {
     for name in [ROOT_FILE, MARKETPLACES_DIR, DIST_DIR] {
         let path = dir.join(name);
         if vfs.is_symlink(&path) {
-            return Err(CoreError::refused(
-                "unsafe-path",
-                format!(
-                    "{}: `{name}` may not be a symlink. Replace it with the real file or folder",
-                    path.display()
-                ),
+            return Err(CoreError::refused_at(
+                refusal::UNSAFE_PATH,
+                &path,
+                format!("`{name}` may not be a symlink. Replace it with the real file or folder"),
             ));
         }
     }
@@ -196,8 +199,10 @@ pub fn check_vault_root(vfs: &dyn Vfs, dir: &Path) -> Result<(), CoreError> {
     )))
 }
 
-/// What a path under the root is, by its position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a path under the root is, by its position. On the wire, `at` names
+/// the variant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "kebab-case")]
 pub enum Position {
     /// `marketplaces/<m>/<m>.md`.
     Marketplace {
@@ -283,6 +288,15 @@ impl SharedDir {
             _ => None,
         }
     }
+
+    /// Its folder name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::References => "references",
+            Self::Scripts => "scripts",
+            Self::Assets => "assets",
+        }
+    }
 }
 
 /// What a file under `marketplaces/` is, by its place in the layout. The
@@ -304,14 +318,15 @@ pub enum Place {
         /// The component folder.
         name: String,
     },
-    /// A file in a plugin's or a skill's `references/`, `scripts/` or
-    /// `assets/`, at any depth.
+    /// A file in a plugin's, a skill's or the marketplace's `shared/`
+    /// `references/`, `scripts/` or `assets/`, at any depth.
     Shared {
-        /// The skill folder holding it, `None` for the plugin's own.
+        /// The skill folder holding it, `None` for the plugin's own and for
+        /// the marketplace's.
         skill: Option<String>,
         /// Which shared folder.
         dir: SharedDir,
-        /// The path from the plugin or skill folder, such as
+        /// The path from the plugin, skill or `shared/` folder, such as
         /// `scripts/src/main.js`: where it lands in the pack or the skill.
         path: String,
     },
@@ -334,13 +349,19 @@ pub struct LayoutFile {
     pub rel: String,
     /// The marketplace folder it sits in.
     pub marketplace: String,
-    /// The plugin folder it sits in, `None` for a marketplace's note.
+    /// The plugin folder it sits in, `None` for a marketplace's note and a
+    /// file in its `shared/`.
     pub plugin: Option<String>,
     /// What it is.
     pub place: Place,
 }
 
 impl LayoutFile {
+    /// Whether it sits in the marketplace's `shared/`, for any plugin to use.
+    pub fn is_marketplace_shared(&self) -> bool {
+        self.plugin.is_none() && matches!(self.place, Place::Shared { .. })
+    }
+
     /// The note's position, or `None` for a file that is not a note.
     pub fn position(&self) -> Option<Position> {
         let marketplace = self.marketplace.clone();
@@ -388,13 +409,32 @@ impl Layout {
     pub fn file(&self, path: &Path) -> Option<&LayoutFile> {
         self.files.iter().find(|file| file.path == path)
     }
+
+    /// The marketplace-shared file that `path`, a path in the pack of plugin
+    /// `plugin`, names. `None` when the plugin has its own file there, which
+    /// comes first, or `shared/` has none. With no `plugin`, as for text in
+    /// `shared/` itself, only `shared/` is looked in.
+    pub(crate) fn shared_at(
+        &self,
+        marketplace: &str,
+        plugin: Option<&str>,
+        path: &str,
+    ) -> Option<&LayoutFile> {
+        let market = self.root.join(MARKETPLACES_DIR).join(marketplace);
+        let own = plugin.map(|plugin| market.join(PLUGINS_DIR).join(plugin).join(path));
+        if own.is_some_and(|own| self.file(&own).is_some()) {
+            return None;
+        }
+        self.file(&market.join(SHARED_DIR).join(path))
+            .filter(|file| file.is_marketplace_shared())
+    }
 }
 
 /// Why a link may not reach a file: the reason token, what is wrong and the
 /// rule it breaks. A link and a symlink are refused with the same one
 /// (spec section 4, containment rule 2).
 pub(crate) struct Unreachable {
-    pub(crate) token: &'static str,
+    pub(crate) token: refusal::Token,
     pub(crate) what: String,
     pub(crate) rule: &'static str,
 }
@@ -403,7 +443,7 @@ impl Unreachable {
     /// A path that resolves outside marketplace `market` (containment rule 1).
     pub(crate) fn outside(market: &str) -> Self {
         Unreachable {
-            token: "link-out-of-scope",
+            token: refusal::LINK_OUT_OF_SCOPE,
             what: format!("resolves outside `{MARKETPLACES_DIR}/{market}/`"),
             rule: "section 4 containment rule 1",
         }
@@ -412,7 +452,7 @@ impl Unreachable {
     /// A file no link may reach, such as a plugin's note.
     pub(crate) fn no_link_may_reach(rel: &str) -> Self {
         Unreachable {
-            token: "link-out-of-scope",
+            token: refusal::LINK_OUT_OF_SCOPE,
             what: format!("names {rel}, which no link may reach"),
             rule: "section 4, scope of a link",
         }
@@ -429,7 +469,7 @@ impl Unreachable {
 /// A link error naming `file`, the link as `written`, what is wrong and the
 /// rule it broke (spec section 4 rule 14).
 pub(crate) fn link_refusal(
-    token: &str,
+    token: refusal::Token,
     file: &str,
     written: &str,
     what: impl std::fmt::Display,
@@ -439,22 +479,38 @@ pub(crate) fn link_refusal(
 }
 
 /// Why a link from plugin `plugin` of marketplace `market` may not reach
-/// `to`, or `None` when it may (spec section 4, scope of a link).
+/// `to`, or `None` when it may (spec section 4, scope of a link). `plugin` is
+/// `None` for a link from the marketplace's `shared/`, which reaches only
+/// that folder.
 pub(crate) fn reach(market: &str, plugin: Option<&str>, to: &LayoutFile) -> Option<Unreachable> {
     if to.marketplace != market {
         return Some(Unreachable::outside(market));
     }
-    if to.plugin.as_deref() != plugin {
+    if to.is_marketplace_shared() {
+        return None;
+    }
+    if to.plugin.is_some() && to.plugin.as_deref() != plugin {
+        let mut what = match plugin {
+            Some(_) => format!("names a file in another plugin, {}", to.rel),
+            None => format!("names a file in a plugin, {}", to.rel),
+        };
+        if let Place::Shared { dir, .. } = &to.place {
+            what.push_str(&format!(
+                ". To use it from several plugins, move it to \
+                 `{MARKETPLACES_DIR}/{market}/{SHARED_DIR}/{}/`",
+                dir.as_str()
+            ));
+        }
         return Some(Unreachable {
-            token: "link-out-of-scope",
-            what: format!("names a file in another plugin, {}", to.rel),
+            token: refusal::LINK_OUT_OF_SCOPE,
+            what,
             rule: "section 4, scope of a link",
         });
     }
     match &to.place {
         Place::ComponentNote { .. } | Place::Shared { .. } => None,
         Place::NeverShip { .. } => Some(Unreachable {
-            token: "excluded-link",
+            token: refusal::EXCLUDED_LINK,
             what: format!("links to {}, which never ships", to.rel),
             rule: "section 4 rule 10",
         }),
@@ -490,7 +546,7 @@ fn check_real_paths(vfs: &dyn Vfs, layout: &Layout) -> Result<(), CoreError> {
             format!(
                 "{MARKETPLACES_DIR}/{}/{}",
                 file.marketplace,
-                crate::skill::forward_slashed(inside)
+                crate::vfs::forward_slashed(inside)
             )
         });
         let target = real_rel
@@ -514,7 +570,7 @@ fn check_real_paths(vfs: &dyn Vfs, layout: &Layout) -> Result<(), CoreError> {
                 |to| to.display().to_string(),
             );
             let rel = link.strip_prefix(&layout.root).unwrap_or(link);
-            return Err(why.refuse(&crate::skill::forward_slashed(rel), &written));
+            return Err(why.refuse(&crate::vfs::forward_slashed(rel), &written));
         }
     }
     Ok(())
@@ -594,7 +650,7 @@ impl Problems {
             }
         }
         Err(CoreError::refused(
-            LAYOUT_REASON,
+            refusal::LAYOUT,
             format!("{message}\nThe expected layout:\n{EXPECTED_LAYOUT}"),
         ))
     }
@@ -603,7 +659,7 @@ impl Problems {
 /// A layout refusal that is not a list of problems, with the expected layout.
 fn layout_error(message: String) -> CoreError {
     CoreError::refused(
-        LAYOUT_REASON,
+        refusal::LAYOUT,
         format!("{message}. The expected layout:\n{EXPECTED_LAYOUT}"),
     )
 }
@@ -624,9 +680,9 @@ fn layout_error(message: String) -> CoreError {
 ///   folder (spec section 4, containment rule 2). The refusal is the one a
 ///   link spelling that target gets, naming the symlink and its target.
 /// * `refused: unsafe-path` — a symlinked `skillwright.md`, `marketplaces/`
-///   or `dist/` ([`check_vault_root`]); a symlink to a folder the walk is inside, one whose target
-///   cannot be read, or one outside `marketplaces/<m>/`; or a file whose real
-///   path the host cannot tell.
+///   or `dist/` ([`check_vault_root`]); a symlink to a folder the walk is
+///   inside, one whose target cannot be read, or one outside
+///   `marketplaces/<m>/`; or a path the host cannot resolve.
 /// * [`CoreError::Io`] — a folder that cannot be listed.
 pub fn read_layout(vfs: &dyn Vfs, root: &Path) -> Result<Layout, CoreError> {
     let root = &crate::vfs::normalize(root);
@@ -710,8 +766,8 @@ struct Entry {
 
 /// What a folder of free layout holds: shared files, or never-ship ones.
 enum Free {
-    /// A `references/`, `scripts/` or `assets/` folder of the plugin or of
-    /// `skill`, which sits at `base`.
+    /// A `references/`, `scripts/` or `assets/` folder of the marketplace's
+    /// `shared/`, the plugin or `skill`, which sits at `base`.
     Shared {
         skill: Option<String>,
         dir: SharedDir,
@@ -772,12 +828,12 @@ impl Walk<'_> {
     /// reading the link reads its target, so it ships as a copy.
     fn linked(&self, path: &Path) -> Result<bool, CoreError> {
         let refuse = |why: String| {
-            CoreError::refused(
-                "unsafe-path",
+            CoreError::refused_at(
+                refusal::UNSAFE_PATH,
+                path,
                 format!(
-                    "{}: a symlink {why}. Point it inside its marketplace folder, or replace it \
-                     with the real file or folder",
-                    path.display()
+                    "a symlink {why}. Point it inside its marketplace folder, or replace it with \
+                     the real file or folder"
                 ),
             )
         };
@@ -787,16 +843,15 @@ impl Walk<'_> {
             )));
         };
         let market_dir = self.root.join(MARKETPLACES_DIR).join(market);
-        let scope = self.vfs.canonicalize(&market_dir)?;
         let Ok(target) = self.vfs.canonicalize(path) else {
             return Err(refuse("whose real target cannot be read".to_owned()));
         };
-        if !target.starts_with(&scope) {
+        if !crate::guard::within(self.vfs, &market_dir, &target)? {
             // Refused as a link spelling the target is (containment rule 2).
             let written = self.vfs.read_link(path).unwrap_or_else(|_| target.clone());
             let rel = path.strip_prefix(self.root).unwrap_or(path);
             return Err(Unreachable::outside(market).refuse(
-                &crate::skill::forward_slashed(rel),
+                &crate::vfs::forward_slashed(rel),
                 &written.display().to_string(),
             ));
         }
@@ -812,7 +867,7 @@ impl Walk<'_> {
             .skip(1)
             .take_while(|folder| folder.starts_with(&market_dir))
         {
-            if self.vfs.canonicalize(folder)?.starts_with(&target) {
+            if crate::guard::within(self.vfs, &target, folder)? {
                 return Err(refuse(
                     "to a folder the walk is inside, so it would never end".to_owned(),
                 ));
@@ -894,7 +949,7 @@ impl Walk<'_> {
         self.marketplace = Some(name.to_owned());
         self.plugin = None;
         let note = format!("{name}.md");
-        let allowed = format!("`{note}` and `{PLUGINS_DIR}/`");
+        let allowed = format!("`{note}`, `{SHARED_DIR}/` and `{PLUGINS_DIR}/`");
         let mut has_note = false;
         let mut old_note = false;
         for entry in self.list(&self.root.join(rel))? {
@@ -904,6 +959,8 @@ impl Walk<'_> {
                 self.push(child, Place::MarketplaceNote);
             } else if entry.is_dir && entry.name == PLUGINS_DIR {
                 self.plugins(&child)?;
+            } else if entry.is_dir && entry.name == SHARED_DIR {
+                self.shared(&child)?;
             } else if !entry.is_dir && entry.name == ROOT_FILE {
                 old_note = true;
             } else {
@@ -925,6 +982,25 @@ impl Walk<'_> {
             );
         }
         self.marketplace = None;
+        Ok(())
+    }
+
+    /// `marketplaces/<m>/shared/`: the three folders a plugin shares out, and
+    /// nothing else.
+    fn shared(&mut self, rel: &str) -> Result<(), CoreError> {
+        for entry in self.list(&self.root.join(rel))? {
+            let child = format!("{rel}/{}", entry.name);
+            if let Some(dir) = SharedDir::named(&entry.name).filter(|_| entry.is_dir) {
+                let what = Free::Shared {
+                    skill: None,
+                    dir,
+                    base: rel.to_owned(),
+                };
+                self.free(&child, &what)?;
+            } else {
+                self.unlisted(&child, &entry, "`references/`, `scripts/` and `assets/`");
+            }
+        }
         Ok(())
     }
 

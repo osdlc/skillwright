@@ -7,6 +7,30 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Plugins of one marketplace can embed and link the same file: put it in `marketplaces/<m>/shared/`, and `build` copies it into each pack that uses it. `bump --changed-since` bumps every plugin that uses a changed shared file. ([#156](https://github.com/osdlc/skillwright/issues/156))
+
+### Breaking
+
+API:
+
+- `resolve::ResolvedRun` is removed. `resolve_run` and `resolve_at` return the core's `LoadedVault`; its `root` is the vault root.
+- `resolve::CommonFlags` and `commands::marketplace::ExportFlags` are removed. `resolve::RunFlags` holds the flags every verb shares, and `resolve_run` takes it in place of a `marketplace` argument. `BumpFlags::{marketplace, common, json, dry_run, yes, quiet, harnesses}` move into its new `run: RunFlags` field, and `BumpFlags::level` is `commands::bump::BumpLevel`, which replaces `tradecraft_core::BumpLevel`.
+- `config` no longer re-exports `normalize_join`, `relative_path` and `resolve_path`.
+
+Output:
+
+- `build --json` and `check --json` over several marketplaces list each refusal with `token` and `detail` in place of `error`.
+- `UnitStatus` is `Same` or `Differs`: in `build --json` and `check --json`, a unit's `status` is `same` or `differs` in place of `ok`, `drift`, `written` and `unchanged`. The report's `mode` gives the verb. The text output is unchanged.
+
+### Changed
+
+- A build plans every marketplace once, not twice (once to check, once to write).
+- A build refuses with `output-changed`, writing nothing, when an owned path in `dist/<m>/` changed while it waited for confirmation.
+- A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
+- A `build.harnesses` name that is not a harness is refused as `` `<name>` is not a harness `` and names the first such name only.
+
 ## [0.12.4](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.12.4) - 2026-12-21
 
 ### Dependencies

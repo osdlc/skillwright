@@ -23,6 +23,7 @@ use agent_adapt::{Hook, HookType, RuntimeId};
 use serde_json::{Map, Value};
 
 use crate::error::CoreError;
+use crate::refusal;
 
 /// The variable a hook command names a plugin's installed root by on one
 /// harness, and the page it was read from.
@@ -137,7 +138,7 @@ pub(crate) fn check_hook_paths(
 /// ships.
 pub(crate) fn not_shipped(from: &str, written: &str, path: &str, label: &str) -> CoreError {
     CoreError::refused(
-        "plugin-root-not-shipped",
+        refusal::PLUGIN_ROOT_NOT_SHIPPED,
         format!(
             "{from}: `{written}` names `{path}`, which the {label} pack does not contain \
              (section 4 rules 17 and 20)"
@@ -163,12 +164,11 @@ const PLACEHOLDERS: [&str; 2] = ["harness", "event"];
 pub fn parse_hooks_file(text: &str, from: &str) -> Result<Vec<Hook>, CoreError> {
     if text.contains(CLAUDE_ROOT) {
         return Err(CoreError::refused(
-            "claude-plugin-root",
+            refusal::CLAUDE_PLUGIN_ROOT,
             format!("{from}: `{CLAUDE_ROOT}` is Claude Code's own; write `{CANONICAL_ROOT}`"),
         ));
     }
-    let malformed =
-        |what: String| CoreError::refused("malformed-hooks-file", format!("{from}: {what}"));
+    let malformed = |what: String| CoreError::refused_at(refusal::MALFORMED_HOOKS_FILE, from, what);
     let root: Value = serde_json::from_str(text).map_err(|e| malformed(e.to_string()))?;
     let Some(root) = root.as_object() else {
         return Err(malformed("the file must be a JSON object".into()));
@@ -184,7 +184,7 @@ pub fn parse_hooks_file(text: &str, from: &str) -> Result<Vec<Hook>, CoreError> 
     for (event, groups) in events {
         if !capabilities::hook_events().any(|(known, _)| known == event) {
             return Err(CoreError::refused(
-                "unknown-hook-event",
+                refusal::UNKNOWN_HOOK_EVENT,
                 format!("{from}: `hooks.{event}` is not a hook event any harness documents"),
             ));
         }
@@ -209,7 +209,7 @@ pub fn parse_hooks_file(text: &str, from: &str) -> Result<Vec<Hook>, CoreError> 
                 if let Some(bad) = hook.command.as_deref().and_then(unknown_placeholder) {
                     let known = PLACEHOLDERS.map(|p| format!("`{{{{{p}}}}}`")).join(", ");
                     return Err(CoreError::refused(
-                        "unknown-hook-placeholder",
+                        refusal::UNKNOWN_HOOK_PLACEHOLDER,
                         format!(
                             "{from}: `{at}.command` has `{bad}`; a hook command may use \
                              {known}"
@@ -331,10 +331,9 @@ pub fn localize(mut hook: Hook, harness: &str, plugin_root_var: Option<&str>) ->
     };
     if let Some(var) = plugin_root_var {
         let with = format!("${{{var}}}");
-        command = crate::text::replace_bounded(&command, CANONICAL_ROOT, &with, |c| {
+        command = replace_bounded(&command, CANONICAL_ROOT, &with, |c| {
             c.is_alphanumeric() || c == '_'
-        })
-        .0;
+        });
     }
     for (name, value) in PLACEHOLDERS.iter().zip([harness, hook.event.as_str()]) {
         command = command.replace(&format!("{{{{{name}}}}}"), value);
@@ -351,6 +350,31 @@ pub fn carried_hooks(hooks: &[Hook], runtime: RuntimeId) -> Vec<Hook> {
         .filter(|hook| agent_adapt::render::hook_refusal(hook, runtime).is_none())
         .cloned()
         .collect()
+}
+
+/// Replaces each `needle` in `text` with `with`, except where the next
+/// character `continues` it into a longer token.
+fn replace_bounded(
+    text: &str,
+    needle: &str,
+    with: &str,
+    continues: impl Fn(char) -> bool,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(offset) = rest.find(needle) {
+        let (head, tail) = rest.split_at(offset);
+        let after = &tail[needle.len()..];
+        out.push_str(head);
+        if after.chars().next().is_some_and(&continues) {
+            out.push_str(needle);
+        } else {
+            out.push_str(with);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]

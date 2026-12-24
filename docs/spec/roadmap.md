@@ -305,20 +305,20 @@ are a stretch, taken only if dev's migration shows a moon task is not enough.
 
 ### Acceptance criteria
 
-- [ ] `![[attribution#Rule]]` in two plugins builds, with
+- [x] `![[attribution#Rule]]` in two plugins builds, with
       `shared/references/attribution.md`, and each pack holds one copy
       ([#156](https://github.com/osdlc/skillwright/issues/156)).
-- [ ] A shared file no plugin uses ships nowhere.
-- [ ] A shared file at the same pack path as a plugin's own file is an error
+- [x] A shared file no plugin uses ships nowhere.
+- [x] A shared file at the same pack path as a plugin's own file is an error
       that names both.
-- [ ] `${PLUGIN_ROOT}/scripts/x` finds `shared/scripts/x` when the plugin has
+- [x] `${PLUGIN_ROOT}/scripts/x` finds `shared/scripts/x` when the plugin has
       no `scripts/x`, and renders per harness as section 4 says.
-- [ ] A link from a shared note to another shared note resolves in every pack
+- [x] A link from a shared note to another shared note resolves in every pack
       that copies both.
-- [ ] A link from a shared note to a plugin's file is refused.
+- [x] A link from a shared note to a plugin's file is refused.
 - [ ] `/[[craft:decision-make]]` renders each harness's call. A vault-path
       call is refused, and the error gives the qualified spelling.
-- [ ] A link into another plugin's folder is refused with a hint to use
+- [x] A link into another plugin's folder is refused with a hint to use
       `shared/`.
 - [ ] dev's `solutions/ontological/plugin/` builds on v2 with no `build.assets`
       entry, its launcher paths written as `${PLUGIN_ROOT}/scripts/...`.

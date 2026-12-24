@@ -52,6 +52,7 @@ test('loadMarketplace returns the model with calls resolved', () => {
       'commands',
       'name',
       'references',
+      'shared',
       'skills',
     ])
     expect(Object.keys(review ?? {}).sort()).toEqual([

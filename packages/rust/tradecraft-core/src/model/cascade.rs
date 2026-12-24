@@ -45,12 +45,13 @@ use serde_json::{Map, Value};
 
 use crate::discover::DiscoveredComponent;
 use crate::error::CoreError;
-use crate::export::MarketplaceConfig;
 use crate::frontmatter::{ContainerIdentity, EntityKind, VaultFrontmatter};
+use crate::harness::Harness;
 use crate::harness::manifest::{plugin_block, plugin_identity};
 use crate::keys;
+use crate::model::config::MarketplaceConfig;
+use crate::note::VaultNote;
 use crate::settings::SharedDefaults;
-use crate::vault::VaultNote;
 
 /// The containers above some notes, folded into one config.
 #[derive(Debug, Clone)]
@@ -69,33 +70,27 @@ impl Cascade {
         root: &SharedDefaults,
     ) -> Self {
         let mut config = root_config(root);
+        config.name = Some(market.to_owned());
 
-        // A marketplace's own note belongs to no marketplace, so its folder
-        // finds it.
-        let note = containers
-            .iter()
-            .find(|c| c.kind == EntityKind::Marketplace && c.folder() == market);
+        let note = containers.iter().find(|c| {
+            c.position.kind() == EntityKind::Marketplace && c.position.marketplace() == market
+        });
         if let Some(note) = note {
-            config.name = Some(note.name.clone());
             take_description(&mut config.description, note);
             drop_shadowed(&mut config.blocks, &note.identity, EntityKind::Marketplace);
             config.identity.overlay(&note.identity);
             merge_blocks(&mut config.blocks, &note.blocks);
-        }
-        if config.name.is_none() {
-            config.name = Some(market.to_owned());
         }
         // A marketplace's version is its own note's, never the root's.
         config.identity.version = note.and_then(|n| n.identity.version.clone());
 
         // Each plugin note fills its own entry. The marketplace's blocks reach
         // it through `plugin_block`, less what `plain_inherited` names.
-        for note in containers
-            .iter()
-            .filter(|c| c.kind == EntityKind::Plugin)
-            .filter(|c| belongs_to(c, market))
-        {
-            let overrides = config.plugins.entry(note.folder().to_owned()).or_default();
+        for note in containers.iter().filter(|c| {
+            c.position.kind() == EntityKind::Plugin && c.position.marketplace() == market
+        }) {
+            let name = note.position.name().to_owned();
+            let overrides = config.plugins.entry(name).or_default();
             take_description(&mut overrides.description, note);
             overrides.identity.overlay(&note.identity);
             merge_blocks(&mut overrides.blocks, &note.blocks);
@@ -117,14 +112,11 @@ impl Cascade {
             note.content.license = plugin_identity(&self.config, plugin).license;
         }
         let own_metadata = crate::projection::skill_metadata(&note.content);
-        for harness in keys::HARNESS_BLOCKS
-            .iter()
-            .filter(|harness| keys::inherits(kind, harness))
+        for harness in Harness::ALL
+            .into_iter()
+            .filter(|harness| keys::inherits(kind, harness.as_str()))
         {
-            let Some(profile) = crate::harness::profile_named(harness) else {
-                continue;
-            };
-            let reaching = profile.member_block_keys(kind);
+            let reaching = harness.member_block_keys(kind);
             for (key, value) in plugin_block(&self.config, plugin, harness) {
                 let merges = key == "metadata" && value.is_object();
                 if !reaching.contains(&key) || (!merges && note.frontmatter.own_keys.contains(&key))
@@ -134,7 +126,7 @@ impl Cascade {
                 let block = note
                     .frontmatter
                     .blocks
-                    .entry((*harness).to_owned())
+                    .entry(harness.to_string())
                     .or_insert_with(|| Value::Object(Map::new()));
                 let Some(block) = block.as_object_mut() else {
                     continue;
@@ -171,17 +163,6 @@ fn merge_metadata(block: &mut Map<String, Value>, inherited: Value, own: &Map<St
             }
         }
     }
-}
-
-/// Whether this note sits in the folder of the marketplace being built,
-/// `marketplaces/<market>/`. Its own note does too.
-pub(super) fn belongs_to(component: &DiscoveredComponent, market: &str) -> bool {
-    component
-        .vault_relative_path
-        .strip_prefix(crate::layout::MARKETPLACES_DIR)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .and_then(|rest| rest.strip_prefix(market))
-        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// The inherited keys `identity` sets as plain frontmatter on a note of
@@ -269,9 +250,9 @@ pub fn fold_harness_blocks(
 ) -> Result<BTreeMap<String, serde_json::Map<String, serde_json::Value>>, CoreError> {
     let mut folded: BTreeMap<String, serde_json::Map<String, serde_json::Value>> = BTreeMap::new();
     for (harness, block) in &note.blocks {
-        // `VaultFrontmatter::take_from` keeps only the harness blocks
-        // ([`crate::keys::HARNESS_BLOCKS`]), each a mapping.
-        debug_assert!(crate::harness::KNOWN_TARGETS.contains(&harness.as_str()));
+        // `VaultFrontmatter::take_from` keeps only the harness blocks, each a
+        // mapping.
+        debug_assert!(Harness::from_name(harness).is_some());
         let block = block.as_object().cloned().unwrap_or_default();
         folded.insert(harness.clone(), block);
     }
@@ -280,7 +261,9 @@ pub fn fold_harness_blocks(
     // never refused. A key it reads takes the form every harness reads: a
     // flag such as `yes` becomes a real boolean, a list hint its text.
     for (canonical, block) in &mut folded {
-        let accepted = accepted_override_keys(canonical);
+        let accepted = Harness::from_name(canonical)
+            .map(Harness::accepted_override_keys)
+            .unwrap_or_default();
         // Not `Map::retain`: the serde_json floor predates it.
         *block = std::mem::take(block)
             .into_iter()
@@ -309,15 +292,4 @@ pub fn fold_harness_blocks(
         }
     }
     Ok(folded)
-}
-
-/// Every key one harness reads in an override block, from that runtime's
-/// own capability declaration.
-///
-/// Empty for a name this build maps to no runtime, which is what makes every
-/// key under such a target a refusal rather than an unchecked write.
-fn accepted_override_keys(canonical: &str) -> std::collections::BTreeSet<String> {
-    crate::harness::profile_named(canonical)
-        .map(|p| p.accepted_override_keys())
-        .unwrap_or_default()
 }

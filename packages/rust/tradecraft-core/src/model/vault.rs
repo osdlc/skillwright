@@ -1,75 +1,48 @@
 //! Loading a vault: check its layout, read its root file, and list its
 //! marketplaces with each one's note. [`load_vault`] does it in one call.
-//!
-//! Nothing here reads the environment. A host passes the home directory.
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::CoreError;
-use crate::export::{ExportMode, VaultRequest};
 use crate::layout::{DIST_DIR, Layout, MARKETPLACES_DIR, read_layout};
+use crate::refusal;
 use crate::settings::{ROOT_FILE, RootFile, parse_root_file};
 use crate::vfs::Vfs;
 
-/// Join `rel` onto `base` and lexically collapse `.` and `..`, without
-/// touching the filesystem. A `..` with nothing to pop is kept.
-#[doc(hidden)]
-pub fn normalize_join(base: &Path, rel: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for component in base.join(rel).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match out.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    out.pop();
-                }
-                _ => out.push(".."),
-            },
-            other => out.push(other.as_os_str()),
+/// Which part of the vault a run covers. On the wire it is the optional
+/// `marketplace` key: absent is [`BuildScope::Vault`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Option<String>", into = "Option<String>")]
+pub enum BuildScope {
+    /// Every marketplace. A load of one marketplace takes the vault's only
+    /// one.
+    #[default]
+    Vault,
+    /// The marketplace of this folder.
+    Marketplace(String),
+}
+
+impl BuildScope {
+    /// The marketplace this scope names, `None` for the whole vault.
+    pub fn marketplace(&self) -> Option<&str> {
+        match self {
+            Self::Vault => None,
+            Self::Marketplace(name) => Some(name),
         }
     }
-    out
 }
 
-/// `to` expressed relative to `from`, lexically. Both sides are collapsed
-/// first, and a target outside `from` comes back with the `..` segments that
-/// reach it. An empty result means the two are the same path.
-#[doc(hidden)]
-pub fn relative_path(from: &Path, to: &Path) -> PathBuf {
-    let from = normalize_join(from, Path::new(""));
-    let to = normalize_join(to, Path::new(""));
-    let mut from = from.components().peekable();
-    let mut to = to.components().peekable();
-    while from.peek().is_some() && from.peek() == to.peek() {
-        from.next();
-        to.next();
+impl From<Option<String>> for BuildScope {
+    fn from(marketplace: Option<String>) -> Self {
+        marketplace.map_or(Self::Vault, Self::Marketplace)
     }
-    let mut out = PathBuf::new();
-    for _ in from {
-        out.push("..");
-    }
-    for component in to {
-        out.push(component.as_os_str());
-    }
-    out
 }
 
-/// Resolve `path` as a shell would: absolute as given, `~` or a `~/` prefix
-/// against `home`, anything else relative to `base`. `~name` and `~\` are
-/// relative paths.
-pub fn resolve_path(path: &str, base: &Path, home: &Path) -> PathBuf {
-    if path == "~" || path == "~/" {
-        return home.to_path_buf();
-    }
-    if let Some(rest) = path.strip_prefix("~/") {
-        return home.join(rest);
-    }
-    let p = Path::new(path);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        normalize_join(base, p)
+impl From<BuildScope> for Option<String> {
+    fn from(scope: BuildScope) -> Self {
+        scope.marketplace().map(str::to_owned)
     }
 }
 
@@ -109,16 +82,6 @@ impl LoadedVault {
     pub fn marketplace(&self, name: &str) -> Option<&VaultMarketplace> {
         self.marketplaces.iter().find(|m| m.name == name)
     }
-
-    /// The build or check of `marketplace`, against its `dist/<m>/` folder,
-    /// for [`crate::build_vault`]. The core reads the root file's defaults
-    /// and harnesses itself.
-    pub fn vault_request(&self, marketplace: &VaultMarketplace, mode: ExportMode) -> VaultRequest {
-        let mut request = VaultRequest::new(self.root.clone());
-        request.marketplace = Some(marketplace.name.clone());
-        request.mode = mode;
-        request
-    }
 }
 
 /// Where a build writes the marketplace `name` of the vault at `root`:
@@ -128,8 +91,7 @@ pub fn dist_dir(root: &Path, name: &str) -> PathBuf {
 }
 
 /// Load the vault at `root`: check its layout, read its root file, and list
-/// every marketplace, or only `marketplace` when one is named. A build reads
-/// each marketplace's note.
+/// the marketplaces `scope` covers. A build reads each marketplace's note.
 /// Find `root` first with [`crate::layout::find_vault_root`], or check a
 /// given one with [`crate::layout::check_vault_root`].
 ///
@@ -138,12 +100,13 @@ pub fn dist_dir(root: &Path, name: &str) -> PathBuf {
 /// * `refused: layout` — `root` is not a vault root, or the vault breaks the
 ///   layout (spec section 11).
 /// * `refused: malformed-root-file` — the root file cannot be read or parsed.
-/// * `refused: unknown-marketplace` — `marketplace` names no marketplace.
+/// * `refused: unknown-marketplace` — `scope` names no marketplace.
 pub fn load_vault(
     vfs: &dyn Vfs,
     root: &Path,
-    marketplace: Option<&str>,
+    scope: &BuildScope,
 ) -> Result<LoadedVault, CoreError> {
+    let marketplace = scope.marketplace();
     let root = &crate::vfs::normalize(root);
     let layout = read_layout(vfs, root)?;
     let root_file = root.join(ROOT_FILE);
@@ -152,7 +115,7 @@ pub fn load_vault(
         && !layout.marketplaces.iter().any(|m| m == name)
     {
         return Err(CoreError::refused(
-            "unknown-marketplace",
+            refusal::UNKNOWN_MARKETPLACE,
             format!(
                 "no marketplace `{name}` in {}: it holds {}",
                 root.display(),
@@ -206,14 +169,12 @@ pub fn read_root_file(vfs: &dyn Vfs, root: &Path) -> Result<RootFile, CoreError>
     parse_root_file(&text).map_err(|err| malformed_root(&file, &err.to_string()))
 }
 
-/// The reason a root file cannot be read.
-const MALFORMED_ROOT_FILE_REASON: &str = "malformed-root-file";
-
 /// The refusal for a root file at `file` that cannot be read.
 fn malformed_root(file: &Path, detail: &str) -> CoreError {
-    CoreError::refused(
-        MALFORMED_ROOT_FILE_REASON,
-        format!("{}: {detail}. Nothing was written", file.display()),
+    CoreError::refused_at(
+        refusal::MALFORMED_ROOT_FILE,
+        file,
+        format!("{detail}. Nothing was written"),
     )
 }
 
@@ -242,7 +203,7 @@ mod tests {
     #[test]
     fn a_vault_lists_each_marketplace_with_its_note_and_output() {
         let vfs = vault();
-        let loaded = load_vault(&vfs, Path::new("/v"), None).unwrap();
+        let loaded = load_vault(&vfs, Path::new("/v"), &BuildScope::Vault).unwrap();
         let names: Vec<&str> = loaded
             .marketplaces
             .iter()
@@ -252,15 +213,12 @@ mod tests {
         let house = loaded.marketplace("house").unwrap();
         assert_eq!(house.note, Path::new("/v/marketplaces/house/house.md"));
         assert_eq!(house.dist, Path::new("/v/dist/house"));
-        let request = loaded.vault_request(house, ExportMode::Build);
-        assert_eq!(request.marketplace.as_deref(), Some("house"));
-        assert_eq!(request.vault_root, Path::new("/v"));
     }
 
     #[test]
     fn a_root_with_dot_dot_loads_normalized() {
         let vfs = vault();
-        let loaded = load_vault(&vfs, Path::new("/v/marketplaces/.."), None).unwrap();
+        let loaded = load_vault(&vfs, Path::new("/v/marketplaces/.."), &BuildScope::Vault).unwrap();
         assert_eq!(loaded.root, Path::new("/v"));
         assert_eq!(
             loaded.marketplace("shop").unwrap().dist,
@@ -271,10 +229,20 @@ mod tests {
     #[test]
     fn one_marketplace_can_be_picked_and_an_unknown_one_is_refused() {
         let vfs = vault();
-        let loaded = load_vault(&vfs, Path::new("/v"), Some("shop")).unwrap();
+        let loaded = load_vault(
+            &vfs,
+            Path::new("/v"),
+            &BuildScope::Marketplace("shop".into()),
+        )
+        .unwrap();
         assert_eq!(loaded.marketplaces.len(), 1);
         assert_eq!(loaded.marketplaces[0].name, "shop");
-        let err = load_vault(&vfs, Path::new("/v"), Some("mall")).unwrap_err();
+        let err = load_vault(
+            &vfs,
+            Path::new("/v"),
+            &BuildScope::Marketplace("mall".into()),
+        )
+        .unwrap_err();
         let said = err.to_string();
         assert!(said.contains("unknown-marketplace"), "{said}");
         assert!(said.contains("`house`, `shop`"), "{said}");
