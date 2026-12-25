@@ -7,13 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.51.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.51.1) - 2026-12-25
+## [0.52.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.52.0) - 2026-12-25
 
 ### Added
 
 - `marketplaces/<m>/shared/` holds files several plugins use, in `references/`, `scripts/` and `assets/`. A component, a plugin's own reference or a hook links, embeds or names one as if it were the plugin's own, and each pack that uses it gets a copy. `model::Plugin::shared` lists them as `model::SharedFile`, `model::Resolved::shared` holds the ones a component uses, and `LayoutFile::is_marketplace_shared`, `SharedDir::as_str` and `layout::SHARED_DIR` are added. ([#156](https://github.com/osdlc/skillwright/issues/156))
 - Two warnings about a plain relative path in a shipped Markdown file: `path-not-shipped`, for one under `scripts/`, `references/`, `assets/` or `./` that names no file there, and `path-outside-plugin`, for one whose `..` segments climb out of the plugin. ([#147](https://github.com/osdlc/skillwright/issues/147))
-
 - A skill's `codex:` block takes `interface`, `policy` and `dependencies`, and a build writes them to the skill's `agents/openai.yaml` in the Codex pack. `harness::profile::SkillSidecar` and `PluginPolicy::skill_sidecar` are added. The refusal of an `agents/` folder in a skill names the block. ([#167](https://github.com/osdlc/skillwright/issues/167))
 - `plan_scanned(vfs, &loaded, &scan, &options)` is `plan` over a scan the caller already made. ([#141](https://github.com/osdlc/skillwright/issues/141))
 
@@ -64,8 +63,6 @@ API:
 - `UnitStatus` is `Same` or `Differs` in place of `Ok`, `Drift`, `Written` and `Unchanged`. A report's `mode` gives the verb: a check reads `same` as ok and `differs` as drift, a build reads them as unchanged and written.
 - When the host cannot resolve the marketplace folder, or a folder the walk is inside, while checking a symlink, `read_layout` refuses with `unsafe-path` in place of an `Io` error.
 - `VaultPlan::commit` re-reads each `dist/<m>/` and refuses with the new `output-changed` token, writing nothing, when an owned path changed since `plan` read it. A build that rendered again after its prompt had the same protection.
-
-## [0.51.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.51.1) - 2026-12-21
 
 ## [0.51.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.50.2...tradecraft-core/v0.51.0) - 2026-12-08
 
