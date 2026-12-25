@@ -468,7 +468,7 @@ pub const KEYS: &[KeySpec] = &[
         owner: Owner::Skillwright,
         shape: Shape::HarnessBlock,
         inherits: true,
-        summary: "Fields only Codex reads, such as a plugin's `interface` or a marketplace's `policy`.",
+        summary: "Fields only Codex reads, such as a plugin's or a skill's `interface`.",
     },
     KeySpec {
         key: Harness::Cursor.as_str(),
@@ -631,6 +631,7 @@ A block such as `claude:` holds fields that only that harness reads. The lists b
 - A listed key with the wrong kind of value is refused. Every block is checked, even for a harness the build leaves out.
 - On a skill, agent or command, a key takes the same type it takes written bare.
 - On a plugin or marketplace, a key takes the type that harness's manifest and marketplace docs give. A key with no documented type is not checked. A key the plugin passes down to its skills, such as `model`, takes the type it has on a skill.
+- On a skill, `codex:` takes `interface`, `policy` and `dependencies`, each a mapping in Codex's own spelling, such as `display_name`. They go to the skill's `agents/openai.yaml` in the Codex pack, not to its frontmatter. A skill does not inherit them.
 - A key with no value is dropped. It does not clear a value the note inherits.
 - The "kept" lines list the keys that stay with a plugin's or marketplace's block: the member below never takes them (spec section 7 rule 4).
 "#,

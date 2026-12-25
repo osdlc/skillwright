@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tradecraft_core::vfs::{DirEntry, Expect, Metadata, VfsError, WriteIfGuarantee, WriteOutcome};
 use tradecraft_core::{
     BuildOptions, BuildScope, CoreError, ExportMode, MemVfs, VaultRequest, Vfs, build_vault,
-    load_vault, model::LoadRequest, plan, refusal,
+    discover::discover_in, load_vault, model::LoadRequest, plan, plan_scanned, refusal,
 };
 
 const SKILL: &str = "---\ndescription: Use it.\n---\n\nBody.\n";
@@ -491,4 +491,26 @@ fn a_note_that_is_not_utf8_is_skipped_by_the_scan_and_refused_by_the_build() {
 
     let err = build_vault(&vfs, &VaultRequest::new("/v")).unwrap_err();
     assert_eq!(err.token(), Some(tradecraft_core::refusal::UNREADABLE_NOTE));
+}
+
+/// `plan_scanned` reads the container notes from the scan it is given, not
+/// from the vault again.
+#[test]
+fn a_plan_over_a_scan_does_not_scan_again() {
+    let vfs = vault("", &["acme"]);
+    build_vault(&vfs, &request("acme")).unwrap();
+    let loaded = load_vault(&vfs, Path::new("/v"), &BuildScope::Vault).unwrap();
+    let scan = discover_in(&vfs, &loaded.layout).unwrap();
+    write(
+        &vfs,
+        "/v/marketplaces/acme/plugins/tools/tools.md",
+        "---\nversion: 2.0.0\n---\n",
+    );
+    let mut options = BuildOptions::default();
+    options.mode = ExportMode::Check;
+    let changed = |plan: tradecraft_core::VaultPlan| plan.report().marketplaces[0].report.changed;
+    assert!(!changed(
+        plan_scanned(&vfs, &loaded, &scan, &options).unwrap()
+    ));
+    assert!(changed(plan(&vfs, &loaded, &options).unwrap()));
 }

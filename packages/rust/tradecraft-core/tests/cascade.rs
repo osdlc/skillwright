@@ -591,3 +591,111 @@ fn a_skills_own_block_beats_its_own_frontmatter() {
         );
     }
 }
+
+/// Codex's metadata file for skill `review`, parsed.
+const OPENAI_YAML: &str = ".agents/packs/tools/skills/review/agents/openai.yaml";
+
+/// Section 8 rule 7: a skill's `codex:` `interface`, `policy` and
+/// `dependencies` go to `agents/openai.yaml` in the Codex pack, and to no
+/// frontmatter and no other pack.
+#[test]
+fn a_skill_s_codex_metadata_goes_to_its_own_file() {
+    let vfs = vault(&[(
+        SKILL,
+        "codex:\n  license: B\n  interface:\n    display_name: 'Run: a load test'\n    \
+         default_prompt: Use $tools:review.\n    brand_color: '#3B82F6'\n    \
+         short_description: 'yes'\n  policy: {allow_implicit_invocation: false}\n  \
+         dependencies: {tools: [{type: mcp, value: docs}]}",
+    )]);
+    let warnings = build(&vfs);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let sidecar: Value = serde_yaml::from_str(&read(&vfs, OPENAI_YAML).unwrap()).unwrap();
+    assert_eq!(
+        sidecar,
+        serde_json::json!({
+            "interface": {
+                "display_name": "Run: a load test",
+                "default_prompt": "Use $tools:review.",
+                "brand_color": "#3B82F6",
+                "short_description": "yes",
+            },
+            "policy": {"allow_implicit_invocation": false},
+            "dependencies": {"tools": [{"type": "mcp", "value": "docs"}]},
+        })
+    );
+    let front = skill_front(&vfs, "codex");
+    assert_eq!(str_at(&front, "/license"), "B");
+    for key in ["interface", "policy", "dependencies"] {
+        assert!(front.get(key).is_none(), "{front}");
+    }
+    for harness in ["claude", "cursor", "pi"] {
+        let path = skill_file(harness).replace("SKILL.md", "agents/openai.yaml");
+        assert!(read(&vfs, &path).is_none(), "{path}");
+    }
+}
+
+/// Section 7 rule 4: a plugin's or marketplace's `interface` and `policy` are
+/// its manifests' own, so a skill below gets no `agents/openai.yaml` of them.
+#[test]
+fn a_skill_inherits_no_codex_metadata() {
+    let vfs = vault(&[
+        (MARKET, "codex: {interface: {displayName: Acme}}"),
+        (
+            PLUGIN,
+            "codex: {interface: {displayName: Tools}, policy: {installation: AVAILABLE}, \
+             dependencies: {tools: []}}",
+        ),
+    ]);
+    let warnings = build(&vfs);
+    assert!(read(&vfs, OPENAI_YAML).is_none());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].detail.contains("`codex.dependencies`"),
+        "{warnings:?}"
+    );
+}
+
+/// Section 8 rule 2: a metadata key that is not a mapping is refused, and on
+/// another harness's block it is an unknown key.
+#[test]
+fn a_skill_s_codex_metadata_is_checked() {
+    let said = build_error(&vault(&[(SKILL, "codex: {interface: Review}")]));
+    assert!(
+        said.contains("`codex.interface` must be a mapping, not a string"),
+        "{said}"
+    );
+    let warnings = build(&vault(&[(SKILL, "claude: {interface: {a: b}}")]));
+    assert!(
+        warnings[0].detail.contains("`claude.interface`"),
+        "{warnings:?}"
+    );
+}
+
+/// A changed metadata file is drift, as any other file of the skill is.
+#[test]
+fn a_changed_codex_metadata_file_is_drift() {
+    let block = |name| format!("codex: {{interface: {{display_name: {name}}}}}");
+    let built = vault(&[(SKILL, &block("One"))]);
+    build(&built);
+    let note = vault(&[(SKILL, &block("Two"))]);
+    let skill = Path::new("/v").join(SKILL);
+    built
+        .write_file(&skill, &note.read_file(&skill).unwrap())
+        .unwrap();
+    let mut request = VaultRequest::for_marketplace("/v", "acme");
+    request.options.mode = tradecraft_core::ExportMode::Check;
+    let report = export(&built, &request).unwrap();
+    let suggested: Vec<Harness> = report
+        .units
+        .iter()
+        .filter_map(|unit| match unit {
+            tradecraft_core::ExportUnit::Plugin {
+                root,
+                version_bump_suggestion: Some(_),
+                ..
+            } => Some(*root),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(suggested, [Harness::Codex]);
+}

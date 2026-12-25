@@ -261,13 +261,12 @@ pub fn fold_harness_blocks(
     // never refused. A key it reads takes the form every harness reads: a
     // flag such as `yes` becomes a real boolean, a list hint its text.
     for (canonical, block) in &mut folded {
-        let accepted = Harness::from_name(canonical)
-            .map(Harness::accepted_override_keys)
-            .unwrap_or_default();
+        let accepted =
+            Harness::from_name(canonical).and_then(|harness| harness.block_keys(EntityKind::Skill));
         // Not `Map::retain`: the serde_json floor predates it.
         *block = std::mem::take(block)
             .into_iter()
-            .filter(|(key, _)| accepted.contains(key))
+            .filter(|(key, _)| accepted.is_some_and(|accepted| accepted.contains(key)))
             .map(|(key, value)| {
                 let value = crate::harness::field_types::normalized(EntityKind::Skill, &key, value);
                 (key, value)
@@ -280,8 +279,11 @@ pub fn fold_harness_blocks(
         return Ok(folded);
     }
     for (canonical, block) in &folded {
+        let Some(harness) = Harness::from_name(canonical) else {
+            continue;
+        };
         for (key, value) in block {
-            if let Some(ty) = crate::harness::field_types::component_type(EntityKind::Skill, key)
+            if let Some(ty) = crate::harness::field_types::component_block_type(harness, key)
                 && !ty.accepts(value)
             {
                 return Err(CoreError::wrong_kind(

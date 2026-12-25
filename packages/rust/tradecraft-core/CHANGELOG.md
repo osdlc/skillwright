@@ -12,6 +12,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - `marketplaces/<m>/shared/` holds files several plugins use, in `references/`, `scripts/` and `assets/`. A component, a plugin's own reference or a hook links, embeds or names one as if it were the plugin's own, and each pack that uses it gets a copy. `model::Plugin::shared` lists them as `model::SharedFile`, `model::Resolved::shared` holds the ones a component uses, and `LayoutFile::is_marketplace_shared`, `SharedDir::as_str` and `layout::SHARED_DIR` are added. ([#156](https://github.com/osdlc/skillwright/issues/156))
 - Two warnings about a plain relative path in a shipped Markdown file: `path-not-shipped`, for one under `scripts/`, `references/`, `assets/` or `./` that names no file there, and `path-outside-plugin`, for one whose `..` segments climb out of the plugin. ([#147](https://github.com/osdlc/skillwright/issues/147))
 
+- A skill's `codex:` block takes `interface`, `policy` and `dependencies`, and a build writes them to the skill's `agents/openai.yaml` in the Codex pack. `harness::profile::SkillSidecar` and `PluginPolicy::skill_sidecar` are added. The refusal of an `agents/` folder in a skill names the block. ([#167](https://github.com/osdlc/skillwright/issues/167))
+- `plan_scanned(vfs, &loaded, &scan, &options)` is `plan` over a scan the caller already made. ([#141](https://github.com/osdlc/skillwright/issues/141))
+
 ### Fixed
 
 - A call in a plugin's shared `references/` follows `naming: bare`. It was written with the plugin prefix, which names no skill there.

@@ -129,8 +129,8 @@ In:
 8. **CLI runner and bump split.** One `RunFlags`, `bump/` in three files,
    CLI path helpers out of the core. The layout walk checks containment
    through `guard::within`, so one place decides it. About -165.
-9. **typed-git verbs.** Move bump's git plumbing to typed-git. Reuse the
-   run's scan in `bump --changed-since` ([#141](https://github.com/osdlc/skillwright/issues/141)).
+9. **typed-git verbs.** Move bump's git plumbing to typed-git. `bump
+   --changed-since` reuses the run's scan ([#141](https://github.com/osdlc/skillwright/issues/141), done).
    About -400.
 10. **markdown-link moves.** [#155](https://github.com/osdlc/skillwright/pull/155),
     [osdlc/osdlc#649](https://github.com/osdlc/osdlc/pull/649) and
@@ -154,7 +154,9 @@ The line counts are estimates. Steps 1 to 8 measured about -780 in their PRs,
 about -1,535.
 
 Out: any change to the spec, any new command or flag, and the in-memory git
-baseline (M1 stretch). Also deferred from steps 7 and 8: the full
+baseline (M1 stretch). The checkout stays until then: git applies the ref's
+`.gitattributes` (line endings, filters) as it writes the files, and a baseline
+read from raw blobs would show those files as changed. Also deferred from steps 7 and 8: the full
 `layout/ note/ render/ write/` module reshuffle, which renames every public
 module path for no line gain, and a report sink, which removes no code while
 export and bump print differently.
