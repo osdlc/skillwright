@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "agent-adapt"
-version = "0.19.3"
+version = "0.19.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4df82345d7153616d3821f6929ab0ce85a5a14221d8334e6418bbb63dcc14ec"
+checksum = "7a0004f6c80b2b2ee6230d627e0a4b0a21cf791822a71726157b8100a5c07c10"
 dependencies = [
  "serde",
  "serde_json",
@@ -210,9 +210,9 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "command-seam"
-version = "0.16.1"
+version = "0.16.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ec5168ad562fe3d902024e7f0a528ff805a1a494cf26870e1f5dbefe795489b"
+checksum = "d58a183fd5a2026154c39688745208fb8be757393182e4689b72f25c3f303ecb"
 dependencies = [
  "rustix",
  "signal-hook",
@@ -340,9 +340,9 @@ dependencies = [
 
 [[package]]
 name = "frontmatter-lossless"
-version = "1.1.2"
+version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9852435f53bcb57dd6ba143016c31dbc071695c0609021f86c6e375c561d9a34"
+checksum = "70c209eb0aca03dfcdd9cbacee489e0912e2341e253de5500847032b0d8e02ce"
 
 [[package]]
 name = "futures-core"
@@ -659,9 +659,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "path-guard"
-version = "0.3.3"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d437321161206d6831fdd721e31b2ff29032fb57aa819ed7ea6c037ba6249b5"
+checksum = "93dc0e81a1279f0506f8be038aff2031c2aa7f958055bbb76b2a0d703f276cea"
 dependencies = [
  "thiserror",
 ]
@@ -1178,9 +1178,9 @@ checksum = "6af6ae20167a9ece4bcb41af5b80f8a1f1df981f6391189ce00fd257af04126a"
 
 [[package]]
 name = "typed-git"
-version = "0.25.0"
+version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13e486865eb0f9e1cf4ffdea54758d885415e5fddbd02679f1c3461fabe55bbf"
+checksum = "454e856994cf8b329b53d908fa3545e46f584319b69c08557b7936901e7a2c4d"
 dependencies = [
  "command-seam",
  "regex",
@@ -1256,9 +1256,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vfs-seam"
-version = "0.3.0"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3e6ec379f81997eb31e6da7a1c093e59c3c8ba36c83fe02da7e464f2fd3fb28"
+checksum = "2ebaf2480995cb00b82ef60f39484aa126ac250bdaaa5d19c575bbed2a0d4432"
 dependencies = [
  "sha2",
  "thiserror",
@@ -1266,9 +1266,9 @@ dependencies = [
 
 [[package]]
 name = "vfs-walk"
-version = "0.3.0"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b59d084a3a4fb95ab53fbb27d47d06e493d5eb4f5041f3bec0eccccbc4a76e76"
+checksum = "b4ca2ace67d6aacb0597d3b63e6b9f3a42da20fe0ed60829ed070a375290b269"
 dependencies = [
  "thiserror",
  "vfs-seam",
