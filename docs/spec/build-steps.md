@@ -74,7 +74,8 @@ build:
    - the vault is trusted on this machine, granted with `skillwright trust`,
      and its steps are the ones that were trusted. The grant is for the vault
      root plus a digest of the parsed steps (each program and its arguments, in
-     order), so a step that is added or edited asks again, and so does another vault at the same path with other steps;
+     order), so a step that is added or edited asks again, and so does another
+     vault at the same path with other steps;
    - this run has `--trust`, which covers one run and is never saved;
    - on a terminal, the user answers yes to a prompt that lists the steps. The
      default is no, and a yes covers one run.
@@ -92,11 +93,12 @@ build:
    the terminal.
 9. The plugin's own skills tell an agent to stop and ask the person when a
    build reports untrusted steps, and never to add `--trust` by itself. They
-   and `docs/guide/getting-started.md` also say to build someone else's branch with `--no-steps`.
+   and `docs/guide/getting-started.md` also say to build someone else's branch
+   with `--no-steps`.
 
 What consent does not cover: a trusted step still runs with all of the user's
-rights. There is no sandbox. The digest covers the step's line and not what it
-runs: after `gh pr checkout`, a trusted `bun run bundle` runs the
+rights. There is no sandbox. The digest covers a step's program and arguments,
+not what it runs: after `gh pr checkout`, a trusted `bun run bundle` runs the
 `package.json` of that pull request. That is what `--no-steps` is for (rule 9).
 
 ### Running them
@@ -161,9 +163,9 @@ is the only sign.
   digest in rule 4. Without it, a maintainer who trusted their vault once and
   then checks out an outside pull request runs any step it adds, unasked. The
   digest stops that, the cheapest attack. It does not stop a pull request that
-  changes the script a trusted step calls; `--no-steps` covers that (rule 9). The other choice is `customs`'
-  rule, where a grant lasts until it is withdrawn: simpler, but it leaves both
-  cases open.
+  changes the script a trusted step calls; `--no-steps` covers that (rule 9).
+  The other choice is `customs`' rule, where a grant lasts until it is
+  withdrawn: simpler, but it leaves both cases open.
 - **Q3. What does a grant cover: the vault root or the whole repository?**
   Recommendation: the vault root. That is the folder whose steps run, and a
   repository can hold several vaults. The cost is one grant per worktree.
