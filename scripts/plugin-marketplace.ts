@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
-export const PLUGIN_NAME = 'skillwright'
+const PLUGIN_NAME = 'skillwright'
 
 /** The `version` of the plugin note in the vault. */
 export function pluginVersion(pluginDir: string): string {

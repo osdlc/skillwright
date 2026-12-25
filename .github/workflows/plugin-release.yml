@@ -4,12 +4,14 @@
 #
 # 1. builds plugin/ with the skillwright CLI from the tagged source and stops
 #    if the build differs from what is committed;
-# 2. stops unless X.Y.Z equals `version` in the plugin's vault note;
+# 2. stops unless X.Y.Z equals `version` in the plugin's vault note and the
+#    tagged commit is on main, because the marketplace fetches that commit in
+#    every later run;
 # 3. opens a pull request on osdlc/marketplace that points the skillwright
 #    entry of its plugins.json at the tagged commit. The marketplace's own
 #    scripts/assemble.mjs then rebuilds its packs and manifests from
-#    plugin/dist/osdlc/ at that commit, and its validate.mjs checks skillwright
-#    beside the other plugins.
+#    plugin/dist/osdlc/ at that commit, and its validate.mjs checks the whole
+#    marketplace, so a failure there can come from another plugin.
 #
 # Merging that pull request is the publish; users get it on their next
 # `claude plugin marketplace update osdlc`. Nothing is published by this
@@ -21,8 +23,8 @@
 #
 # A manual run (workflow_dispatch) takes an existing tag and is a dry run
 # unless `dry_run` is unchecked. A dry run builds, and assembles in a scratch
-# checkout of osdlc/marketplace and prints the diff, but pushes nothing. It must
-# start from main.
+# checkout of osdlc/marketplace and prints which files change, but pushes
+# nothing. It must start from main.
 #
 # Every action is pinned to a commit SHA; the comment names its release.
 name: plugin-release
@@ -112,6 +114,21 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check that the tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...main" --jq .status)"
+          case "$status" in
+            ahead | identical) ;;
+            *)
+              echo "::error::$TAG is not on main (main is $status). osdlc/marketplace pins this commit, so it must stay reachable."
+              exit 1
+              ;;
+          esac
 
       - name: Get a GitHub App token for osdlc/marketplace
         id: app-token
