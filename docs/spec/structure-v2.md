@@ -678,10 +678,11 @@ harness's own form (decision D9).
 
     - A hook runs as a shell command from the project folder, where a
       pack-relative path would not resolve. So hooks keep a variable.
-    - Cursor documents `${CURSOR_PLUGIN_ROOT}` only in `mcp.json`, not for
-      hook commands (harness-reference: `Cursor Plugin root variable`). A hook
-      that relied on it could fail at run time with no sign at build time. So
-      the Cursor pack ships no hooks until that is confirmed (see "Later").
+    - Cursor documents `${CURSOR_PLUGIN_ROOT}` for a plugin's hooks
+      (harness-reference: `Cursor Session environment`), which no run has
+      confirmed, and some matchers do not translate to Cursor yet. A hook could
+      fail at run time with no sign at build time. So the Cursor pack ships no
+      hooks until both are settled (see "Later").
     - A lone `${PLUGIN_ROOT}` is allowed in a hook, since the variable is
       kept. A path after it is checked by rule 17.
 24. A file that is neither Markdown nor a hooks file, such as a script in
@@ -1466,7 +1467,7 @@ harness to fill in.
 | Harness | Expands a plugin-root variable in skill text? | Source |
 |---|---|---|
 | Claude Code | Yes, `${CLAUDE_PLUGIN_ROOT}` | `Claude Code Plugin root variable` |
-| Cursor | No. Its variables expand only in `mcp.json`, and `${PLUGIN_ROOT}` is not one of them. Whether it sets `${CURSOR_PLUGIN_ROOT}` for hooks is not recorded either, so its pack ships no hooks (section 4 rule 23). | `Cursor Plugin root variable` |
+| Cursor | No. Its variables expand only in `mcp.json`, and `${PLUGIN_ROOT}` is not one of them. It documents `${CURSOR_PLUGIN_ROOT}` for hooks, but its pack ships no hooks yet (section 4 rule 23). | `Cursor Plugin root variable`, `Cursor Session environment` |
 | Codex | No. `PLUGIN_ROOT` is documented only for hooks. | |
 | Pi | No | |
 
@@ -1516,13 +1517,15 @@ current commands (`list`, `status`, `delete`, `convert`, `author`,
 `unpublish`).
 
 Build steps declared in `skillwright.md`, such as `build.before:`, may come
-later. `build` would run them; `check` never would.
+later. `build` would run them; `check` never would. The proposal is in
+[build-steps.md](build-steps.md).
 
 Richer hook authoring (hook notes) may come later; see
 [#152](https://github.com/osdlc/skillwright/issues/152). v2 reads hooks only
 from `hooks/hooks.json`. Hooks in the Cursor pack return when a probe confirms
-that Cursor sets `${CURSOR_PLUGIN_ROOT}` for hook commands, tracked in the same
-issue.
+that Cursor sets `${CURSOR_PLUGIN_ROOT}` for hook commands, as it documents, and
+the matchers translate; the same issue tracks both. The proposal is in
+[hook-notes.md](hook-notes.md).
 
 ## Appendix A: Edge cases
 

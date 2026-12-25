@@ -625,8 +625,8 @@ Section 3 (`hooks/` holds only `hooks.json`) and section 4 rule 23 (Cursor).
 | Issue | Goes to | Note |
 |---|---|---|
 | [#156](https://github.com/osdlc/skillwright/issues/156) Sharing one note across plugins | M2 | Option 1, the marketplace `shared/` folder. |
-| [#152](https://github.com/osdlc/skillwright/issues/152) Hook notes | M7 | |
-| [#151](https://github.com/osdlc/skillwright/issues/151) Build steps | M2, stretch | Only if dev's migration needs it (Q9). |
+| [#152](https://github.com/osdlc/skillwright/issues/152) Hook notes | M7 | Proposal: [hook-notes.md](hook-notes.md). |
+| [#151](https://github.com/osdlc/skillwright/issues/151) Build steps | M2, stretch | Only if dev's migration needs it (Q9). Proposal: [build-steps.md](build-steps.md). |
 | [#150](https://github.com/osdlc/skillwright/issues/150) Agent Plugins / Antigravity `${PLUGIN_ROOT}` | M2 | Answer the Agent Plugins half from the spec. Antigravity needs a probe. |
 | [#149](https://github.com/osdlc/skillwright/issues/149) Codex `${PLUGIN_ROOT}` in SKILL.md | M2 | Add a fixture skill and a Codex run. |
 | [#148](https://github.com/osdlc/skillwright/issues/148) Codex relative paths | M2 | Run the `plugin-layout` probe. It is evidence for section 4 rule 19, which M2's rendering relies on. |
