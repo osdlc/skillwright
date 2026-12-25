@@ -364,7 +364,11 @@ pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range
         if code.iter().any(|range| range.contains(&start)) {
             continue;
         }
-        let after = start + opener.len();
+        // The dashes of `<!-->` or `<!--->` and its `>` may end an earlier
+        // comment, so the probe goes after them.
+        let rest = &markdown[start + opener.len()..];
+        let closer = [">", "->"].into_iter().find(|end| rest.starts_with(end));
+        let after = start + opener.len() + closer.map_or(0, str::len);
         probed.push_str(&markdown[copied..after]);
         openers.push((start, probed.len()));
         probed.push_str(PROBE);
@@ -602,6 +606,9 @@ mod tests {
                 true,
             ),
             ("a <!-- b\n\nc <!-- [[x]] [x](x.md) -->", false),
+            ("a <!-- [[x]] [x](x.md) <!--> b", false),
+            ("a <!-- [[x]] [x](x.md) <!---> b", false),
+            ("a <!-- <!---> [[x]] [x](x.md) <!-- b", true),
             ("[a <!-- [[x]] [x](x.md) -->", false),
         ] {
             assert_eq!(scan_wiki_tokens(body, true).len() == 1, live, "{body:?}");
