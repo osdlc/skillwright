@@ -73,8 +73,8 @@ build:
 4. Steps run only when one of these holds:
    - the vault is trusted on this machine, granted with `skillwright trust`,
      and its steps are the ones that were trusted. The grant is for the vault
-     root plus a digest of `build.before`, so a step that is added or edited
-     asks again, and so does another vault at the same path with other steps;
+     root plus a digest of the parsed steps (each program and its arguments, in
+     order), so a step that is added or edited asks again, and so does another vault at the same path with other steps;
    - this run has `--trust`, which covers one run and is never saved;
    - on a terminal, the user answers yes to a prompt that lists the steps. The
      default is no, and a yes covers one run.
@@ -85,19 +85,19 @@ build:
 6. Without consent, `build` stops before it writes anything and exits 2. It
    does not skip the steps and carry on, because that would ship stale files
    with no sign. `--no-steps` builds the files as they are, on purpose.
-7. A vault cannot grant itself trust: no key in the vault affects consent, and
-   the grant lives in the user's state folder.
+7. A vault cannot grant itself trust: no key in the vault can grant consent,
+   and the grant lives in the user's state folder.
 8. The steps are printed before they run, trusted or not, one per line, with
    control characters escaped so that a step cannot hide part of itself from
    the terminal.
 9. The plugin's own skills tell an agent to stop and ask the person when a
    build reports untrusted steps, and never to add `--trust` by itself. They
-   and the guide also say to build someone else's branch with `--no-steps`.
+   and `docs/guide/getting-started.md` also say to build someone else's branch with `--no-steps`.
 
 What consent does not cover: a trusted step still runs with all of the user's
 rights. There is no sandbox. The digest covers the step's line and not what it
 runs: after `gh pr checkout`, a trusted `bun run bundle` runs the
-`package.json` of that pull request. That is what `--no-steps` is for (Q2).
+`package.json` of that pull request. That is what `--no-steps` is for (rule 9).
 
 ### Running them
 
@@ -161,7 +161,7 @@ is the only sign.
   digest in rule 4. Without it, a maintainer who trusted their vault once and
   then checks out an outside pull request runs any step it adds, unasked. The
   digest stops that, the cheapest attack. It does not stop a pull request that
-  changes the script a trusted step calls. The other choice is `customs`'
+  changes the script a trusted step calls; `--no-steps` covers that (rule 9). The other choice is `customs`'
   rule, where a grant lasts until it is withdrawn: simpler, but it leaves both
   cases open.
 - **Q3. What does a grant cover: the vault root or the whole repository?**
@@ -182,6 +182,7 @@ is the only sign.
 - [ ] `build --yes` with untrusted steps exits 2, writes nothing, and names
       `skillwright trust` and `--trust`.
 - [ ] A step added or edited after the grant does not run without new consent.
+- [ ] Reformatting `build.before` without changing a step keeps the grant.
 - [ ] `bump --changed-since <ref>` over a ref that declares steps exits 2 and
       names `--changed-since <dir>`.
 - [ ] `--trust` runs the steps once and saves nothing.
@@ -192,4 +193,6 @@ is the only sign.
 - [ ] A step holding an escape sequence is printed escaped.
 - [ ] tradecraft-core and tradecraft-wasm do not depend on `command-seam`.
 - [ ] structure-v2.md, `docs/reference/skillwright-md.md`, the README and the
-      plugin's `setup` and `author` skills describe it.
+      plugin's `setup` and `author` skills describe it. The skills and
+      `docs/guide/getting-started.md` say to build someone else's branch with
+      `--no-steps`.
