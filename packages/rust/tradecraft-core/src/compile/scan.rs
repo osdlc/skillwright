@@ -1,7 +1,7 @@
 //! The scanner: every link, embed, call, escape, Markdown link and
 //! plugin-root path in a body, and every `[[` that is none of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use markdown_link::code::{CodeRules, code_ranges};
@@ -350,33 +350,49 @@ fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
 }
 
 /// Each HTML comment in `markdown`, whose code is `code`. `markdown-link`
-/// decides what opens one: it does not export its comments, so it is asked by
-/// [`opens_comment`]. A comment runs to the next `-->`, or to the end.
+/// decides what opens one. It does not export its comments, so a probe
+/// wikilink is put after each `<!--` that is not in code, all in one scan: a
+/// probe it does not read is in a comment. A comment runs to the next `-->`,
+/// or to the end.
 pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(skip) = markdown[at..].find("<!--") {
-        let start = at + skip;
-        at = start + "<!--".len();
-        if code.iter().any(|range| range.contains(&start)) || !opens_comment(markdown, at) {
+    const PROBE: &str = "[[x]]";
+    let mut probed = String::new();
+    // Each opener, and where its probe starts in `probed`.
+    let mut openers = Vec::new();
+    let mut copied = 0;
+    for (start, opener) in markdown.match_indices("<!--") {
+        if code.iter().any(|range| range.contains(&start)) {
             continue;
         }
-        at = markdown[at..]
-            .find("-->")
-            .map_or(markdown.len(), |close| at + close + "-->".len());
-        found.push(start..at);
+        let after = start + opener.len();
+        probed.push_str(&markdown[copied..after]);
+        openers.push((start, probed.len()));
+        probed.push_str(PROBE);
+        copied = after;
     }
-    found
-}
-
-/// Whether the `<!--` that ends at byte `after`, not in code, opens a comment:
-/// `markdown-link` then skips a wikilink put right after it.
-fn opens_comment(markdown: &str, after: usize) -> bool {
-    let probed = format!("{}[[x]]{}", &markdown[..after], &markdown[after..]);
-    !scan_body_with(&probed, &SCAN)
+    if openers.is_empty() {
+        return Vec::new();
+    }
+    probed.push_str(&markdown[copied..]);
+    let read: BTreeSet<usize> = scan_body_with(&probed, &SCAN)
         .links
         .iter()
-        .any(|link| link.byte_start == after)
+        .map(|link| link.byte_start)
+        .collect();
+
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (start, probe) in openers {
+        let inside = found.last().is_some_and(|last| start < last.end);
+        if inside || read.contains(&probe) {
+            continue;
+        }
+        let after = start + "<!--".len();
+        let end = markdown[after..]
+            .find("-->")
+            .map_or(markdown.len(), |close| after + close + "-->".len());
+        found.push(start..end);
+    }
+    found
 }
 
 /// Whether `[label]: rest` is a link reference definition: a label with no
@@ -581,6 +597,11 @@ mod tests {
             ("a <!-- b\n\u{a0}\n[[x]] [x](x.md) -->", false),
             ("a <!-- b\n<pre>c</pre>\n[[x]] [x](x.md) -->", true),
             ("<!--> [[x]] [x](x.md)", false),
+            (
+                "a <!-- b --> <!-- c\n\n<!-- d <!-- e --> [[x]] [x](x.md)",
+                true,
+            ),
+            ("a <!-- b\n\nc <!-- [[x]] [x](x.md) -->", false),
             ("[a <!-- [[x]] [x](x.md) -->", false),
         ] {
             assert_eq!(scan_wiki_tokens(body, true).len() == 1, live, "{body:?}");
