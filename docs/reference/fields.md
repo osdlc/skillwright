@@ -39,7 +39,7 @@ Each table below lists the frontmatter keys that one kind of note reads. A note'
 | `homepage` | URL | skillwright | yes | The documentation URL, written into every manifest that has the field. |
 | `display_name` | string | skillwright | no | The human-facing name: Codex's `interface.displayName`, and the `displayName` of a Cursor plugin and of its Cursor catalog entry. A `cursor.displayName` overrides it for Cursor. |
 | `claude` | harness block | skillwright | yes | Fields only Claude Code reads, in its own key names, merged over what skillwright generates. |
-| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's `interface` or a marketplace's `policy`. |
+| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's or a skill's `interface`. |
 | `cursor` | harness block | skillwright | yes | Fields only Cursor reads, in its own key names. |
 | `pi` | harness block | skillwright | yes | Fields only Pi reads, in its own key names. |
 
@@ -58,7 +58,7 @@ Each table below lists the frontmatter keys that one kind of note reads. A note'
 | `category` | string | skillwright | no | The plugin's category in a marketplace entry. Codex defaults it to Productivity. |
 | `display_name` | string | skillwright | no | The human-facing name: Codex's `interface.displayName`, and the `displayName` of a Cursor plugin and of its Cursor catalog entry. A `cursor.displayName` overrides it for Cursor. |
 | `claude` | harness block | skillwright | yes | Fields only Claude Code reads, in its own key names, merged over what skillwright generates. |
-| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's `interface` or a marketplace's `policy`. |
+| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's or a skill's `interface`. |
 | `cursor` | harness block | skillwright | yes | Fields only Cursor reads, in its own key names. |
 | `pi` | harness block | skillwright | yes | Fields only Pi reads, in its own key names. |
 
@@ -80,7 +80,7 @@ Each table below lists the frontmatter keys that one kind of note reads. A note'
 | `disable-model-invocation` | boolean, or `yes`, `no`, `on`, `off`, `1`, `0` | spec | no | True stops the model from calling it on its own. |
 | `tools` | list of strings, or one string separated by spaces or commas | spec | no | A tool list, in the form an agent's `tools` takes. `allowed-tools` is the Agent Skills field. |
 | `claude` | harness block | skillwright | yes | Fields only Claude Code reads, in its own key names, merged over what skillwright generates. |
-| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's `interface` or a marketplace's `policy`. |
+| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's or a skill's `interface`. |
 | `cursor` | harness block | skillwright | yes | Fields only Cursor reads, in its own key names. |
 | `pi` | harness block | skillwright | yes | Fields only Pi reads, in its own key names. |
 
@@ -102,7 +102,7 @@ Each table below lists the frontmatter keys that one kind of note reads. A note'
 | `tools` | list of strings, one string separated by commas, or a mapping | spec | no | An agent's tool list. |
 | `temperature` | number | spec | no | An agent's sampling temperature. |
 | `claude` | harness block | skillwright | yes | Fields only Claude Code reads, in its own key names, merged over what skillwright generates. |
-| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's `interface` or a marketplace's `policy`. |
+| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's or a skill's `interface`. |
 | `cursor` | harness block | skillwright | yes | Fields only Cursor reads, in its own key names. |
 | `pi` | harness block | skillwright | yes | Fields only Pi reads, in its own key names. |
 
@@ -123,7 +123,7 @@ Each table below lists the frontmatter keys that one kind of note reads. A note'
 | `disable-model-invocation` | boolean, or `yes`, `no`, `on`, `off`, `1`, `0` | spec | no | True stops the model from calling it on its own. |
 | `tools` | list of strings, or one string separated by spaces or commas | spec | no | A tool list, in the form an agent's `tools` takes. `allowed-tools` is the Agent Skills field. |
 | `claude` | harness block | skillwright | yes | Fields only Claude Code reads, in its own key names, merged over what skillwright generates. |
-| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's `interface` or a marketplace's `policy`. |
+| `codex` | harness block | skillwright | yes | Fields only Codex reads, such as a plugin's or a skill's `interface`. |
 | `cursor` | harness block | skillwright | yes | Fields only Cursor reads, in its own key names. |
 | `pi` | harness block | skillwright | yes | Fields only Pi reads, in its own key names. |
 
@@ -135,6 +135,7 @@ A block such as `claude:` holds fields that only that harness reads. The lists b
 - A listed key with the wrong kind of value is refused. Every block is checked, even for a harness the build leaves out.
 - On a skill, agent or command, a key takes the same type it takes written bare.
 - On a plugin or marketplace, a key takes the type that harness's manifest and marketplace docs give. A key with no documented type is not checked. A key the plugin passes down to its skills, such as `model`, takes the type it has on a skill.
+- On a skill, `codex:` takes `interface`, `policy` and `dependencies`, each a mapping in Codex's own spelling, such as `display_name`. They go to the skill's `agents/openai.yaml` in the Codex pack, not to its frontmatter. A skill does not inherit them.
 - A key with no value is dropped. It does not clear a value the note inherits.
 - The "kept" lines list the keys that stay with a plugin's or marketplace's block: the member below never takes them (spec section 7 rule 4).
 
@@ -149,7 +150,7 @@ A block such as `claude:` holds fields that only that harness reads. The lists b
 
 ### `codex:`
 
-- Skill and command: `allowed-tools`, `compatibility`, `description`, `license`, `metadata`
+- Skill and command: `allowed-tools`, `compatibility`, `dependencies`, `description`, `interface`, `license`, `metadata`, `policy`
 - Agent: not checked.
 - Plugin: `allowed-tools`, `apps`, `author`, `category`, `commands`, `compatibility`, `description`, `extensions`, `homepage`, `hooks`, `interface`, `keywords`, `license`, `mcpServers`, `metadata`, `policy`, `repository`, `skills`, `source`, `version`
 - Plugin, kept from skills and commands: `apps`, `author`, `category`, `commands`, `description`, `extensions`, `homepage`, `hooks`, `interface`, `keywords`, `license`, `mcpServers`, `policy`, `repository`, `skills`, `source`, `version`

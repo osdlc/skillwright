@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::frontmatter::EntityKind;
+use crate::harness::Harness;
 use crate::refusal;
 use crate::settings::ROOT_FILE;
 use crate::vfs::Vfs;
@@ -752,6 +753,15 @@ pub fn read_layout(vfs: &dyn Vfs, root: &Path) -> Result<Layout, CoreError> {
     Ok(layout)
 }
 
+/// The harness that reads a file in a skill's `folder` which the build
+/// writes, and that file's path in the skill's folder.
+fn sidecar_in(folder: &str) -> Option<(Harness, &'static str)> {
+    Harness::ALL.into_iter().find_map(|harness| {
+        let path = harness.profile().plugin.skill_sidecar?.path;
+        (path.split('/').next() == Some(folder)).then_some((harness, path))
+    })
+}
+
 /// Whether `name` is a component kind folder or `hooks`.
 fn kind_or_hooks(name: &str) -> bool {
     name == HOOKS_DIR || kind_dir(name).is_some()
@@ -1152,6 +1162,16 @@ impl Walk<'_> {
                 self.free(&child, &what)?;
             } else if entry.is_dir && never {
                 self.free(&child, &Free::NeverShip(child.clone()))?;
+            } else if let Some((harness, path)) =
+                sidecar_in(&entry.name).filter(|_| skill && entry.is_dir)
+            {
+                self.problems.add(
+                    Case::KindFolderOutOfPlace,
+                    format!(
+                        "{child}/ ({}'s `{path}` is built from the `{harness}:` block in `{note}`)",
+                        harness.profile().label
+                    ),
+                );
             } else {
                 self.unlisted(&child, &entry, &allowed);
             }

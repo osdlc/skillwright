@@ -83,6 +83,7 @@ pub use error::*;
 pub use export::{
     BuildOptions, ExportMode, ExportReport, ExportUnit, MarketplaceRefusal, MarketplaceReport,
     StaleKind, UnitStatus, VaultPlan, VaultReport, VaultRequest, build_vault, owned_paths, plan,
+    plan_scanned,
 };
 pub use field_edit::{read_version, set_version};
 pub use frontmatter::{ContainerIdentity, EntityKind, VaultFrontmatter};

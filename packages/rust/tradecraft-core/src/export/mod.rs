@@ -95,12 +95,13 @@ mod dest;
 mod report;
 mod swap;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::discover::DiscoveryReport;
+use crate::discover::{DiscoveryReport, discover_in};
 use crate::error::CoreError;
 use crate::harness::{Harness, Translator};
 use crate::model::load::{built_harnesses, load_for};
@@ -335,6 +336,35 @@ pub fn plan(
     loaded: &LoadedVault,
     options: &BuildOptions,
 ) -> Result<VaultPlan, CoreError> {
+    plan_over(vfs, loaded, options, || {
+        discover_in(vfs, &loaded.layout).map(Cow::Owned)
+    })
+}
+
+/// [`plan`] over a scan already made: `scan` is [`discover_in`] over
+/// `loaded.layout`. For a caller that reads the scan itself, or plans one
+/// vault several times.
+///
+/// # Errors
+///
+/// What [`plan`] refuses, less the scan's own errors.
+pub fn plan_scanned(
+    vfs: &dyn Vfs,
+    loaded: &LoadedVault,
+    scan: &DiscoveryReport,
+    options: &BuildOptions,
+) -> Result<VaultPlan, CoreError> {
+    plan_over(vfs, loaded, options, || Ok(Cow::Borrowed(scan)))
+}
+
+/// [`plan`], with `scan` giving pass 1. It is called once, after the options
+/// and the harness names pass.
+fn plan_over<'a>(
+    vfs: &dyn Vfs,
+    loaded: &LoadedVault,
+    options: &BuildOptions,
+    scan: impl FnOnce() -> Result<Cow<'a, DiscoveryReport>, CoreError>,
+) -> Result<VaultPlan, CoreError> {
     if options.mode == ExportMode::Build && options.compare_with.is_some() {
         return Err(CoreError::refused(
             refusal::COMPARE_WITH,
@@ -349,10 +379,8 @@ pub fn plan(
              one with `marketplace`",
         ));
     }
-    let shared = built_harnesses(&loaded.settings, &options.harnesses).and_then(|roots| {
-        let scan = crate::discover::discover_in(vfs, &loaded.layout)?;
-        Ok((roots, scan))
-    });
+    let shared = built_harnesses(&loaded.settings, &options.harnesses)
+        .and_then(|roots| Ok((roots, scan()?)));
     let marketplaces = loaded
         .marketplaces
         .iter()

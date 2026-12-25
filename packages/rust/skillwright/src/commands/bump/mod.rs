@@ -226,7 +226,7 @@ pub fn run_bump(flags: &BumpFlags, ctx: &mut CommandContext<'_>) -> i32 {
                 "bump takes a plugin name, --marketplace or --changed-since",
             ),
         },
-        (None, Some(since)) => run_changed(flags, ctx, &loaded, &plugins, since, scheme),
+        (None, Some(since)) => run_changed(flags, ctx, &loaded, &scan, &plugins, since, scheme),
         _ => usage_error(
             ctx.err,
             "bump takes a plugin name or --changed-since, and not both",

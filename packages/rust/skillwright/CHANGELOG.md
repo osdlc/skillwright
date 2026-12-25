@@ -10,6 +10,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Plugins of one marketplace can embed and link the same file: put it in `marketplaces/<m>/shared/`, and `build` copies it into each pack that uses it. `bump --changed-since` bumps every plugin that uses a changed shared file. ([#156](https://github.com/osdlc/skillwright/issues/156))
+- A skill's `codex:` block takes `interface`, `policy` and `dependencies`. `build` writes them to the skill's `agents/openai.yaml`, where Codex reads its display name, short description and default prompt. ([#167](https://github.com/osdlc/skillwright/issues/167))
 
 ### Breaking
 
@@ -26,6 +27,7 @@ Output:
 
 ### Changed
 
+- `bump --changed-since` scans the vault once, not once more per marketplace. ([#141](https://github.com/osdlc/skillwright/issues/141))
 - A build plans every marketplace once, not twice (once to check, once to write).
 - A build refuses with `output-changed`, writing nothing, when an owned path in `dist/<m>/` changed while it waited for confirmation.
 - A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
