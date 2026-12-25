@@ -362,7 +362,15 @@ fn resolve_members(
         plugin.references = references;
         plugin.shared = marketplace_shared(&pack, plugin, used, &mut warnings)?;
     }
-    Ok(warnings)
+    // A file of the marketplace's `shared/` is compiled for each plugin that
+    // uses it, and warns the same way each time.
+    let mut unique: Vec<DiscoveryWarning> = Vec::new();
+    for warning in warnings {
+        if !unique.contains(&warning) {
+            unique.push(warning);
+        }
+    }
+    Ok(unique)
 }
 
 /// Pass 2 for one component: its body compiled once for every harness —

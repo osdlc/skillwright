@@ -102,6 +102,7 @@
 //!   for one harness only. Every such call is listed in one refusal.
 
 mod fence;
+mod paths;
 mod render;
 mod resolve;
 mod scan;
@@ -266,6 +267,9 @@ pub(crate) fn compile_note(
     let mut stack = vec![(renderer.entry_path.clone(), None)];
     let entry_path = renderer.entry_path.clone();
     let compiled_body = renderer.transform_body(body, &entry_path, "SKILL.md", &mut stack)?;
+    // The file as written, so a warning names the line it has there.
+    let raw = read_utf8(vfs, &entry_path)?;
+    renderer.warn_plain_paths(&raw, &entry_path, "SKILL.md");
 
     let mut outputs = renderer.compile_resources()?;
 
@@ -304,6 +308,7 @@ impl Renderer<'_> {
             next += 1;
             let output_path = self.markdown_resources[&source_path].clone();
             let raw = read_utf8(self.vfs, &source_path)?;
+            self.warn_plain_paths(&raw, &source_path, &output_path);
             // The strict split, not the lenient one: its yaml/shape recompose
             // the file byte-for-byte, so a resource's own frontmatter travels
             // verbatim and only the body changes. Carrying the author's bytes
@@ -1004,6 +1009,9 @@ mod tests {
             "See [[WIP] Fix parser.\n",
             "See [[WIP] x\r\n\r\nthen](https://example.com)\r\n",
             "See [[WIP] x\n  \t\nthen](https://example.com)\n",
+            // A reference link needs a definition of its label.
+            "See [[WIP] x][1].\n",
+            "See [[TODO][[Shared]].\n",
         ] {
             let err = compile(&vfs, body).unwrap_err().to_string();
             assert!(err.contains("unresolved-syntax"), "{body:?}: {err}");
@@ -1034,9 +1042,14 @@ mod tests {
     fn a_leftover_bracket_in_code_or_a_comment_passes() {
         // Code and HTML comments are content, not markdown links.
         let vfs = demo_vault();
-        let body = "`a[[0` and\n\n```\n[[TODO\n```\n<!-- [[draft -->\n";
-        let compiled = compile(&vfs, body).unwrap();
-        assert_eq!(compiled.body, body);
+        for body in [
+            "`a[[0` and\n\n```\n[[TODO\n```\n<!-- [[draft -->\n",
+            "Run `/[[a [b]]`.\n",
+        ] {
+            let compiled = compile(&vfs, body).unwrap();
+            assert_eq!(compiled.body, body);
+            assert!(compiled.recorded.calls.is_empty(), "{body:?}");
+        }
     }
 
     /// A linked note `Fm.md` with `frontmatter` and `Body.`, compiled.

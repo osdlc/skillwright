@@ -1619,3 +1619,167 @@ fn a_plain_link_to_a_file_stays_a_link() {
     let vfs = with_files("See [[run.sh]].", &[(RUN, "echo hi\n")]);
     ships(&vfs, "See [run.sh](scripts/run.sh).");
 }
+
+// --- Plain paths (section 4 rule 26) ----------------------------------------
+
+/// The `(path, reason, detail)` of each plain-path warning.
+fn plain_path_warnings(warnings: &[DiscoveryWarning]) -> Vec<(&str, &str, &str)> {
+    warnings
+        .iter()
+        .filter(|w| w.reason.starts_with("path-"))
+        .map(|w| (w.path.as_str(), w.reason.as_str(), w.detail.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_plain_path_to_a_file_the_skill_does_not_ship_warns_and_ships_as_written() {
+    let body = "Run `scripts/gone.py`.\n\n```sh\n./gone.sh\n```\n\nAgain: scripts/gone.py";
+    let vfs = vault(&[(AUTHOR, &skill(body))]);
+    let warnings = build(&vfs).unwrap();
+    let note = format!("{PLUGIN}/{AUTHOR}");
+    // The three lines of frontmatter and the blank line after it count.
+    let missing = |path: &str, lines: &str| {
+        format!(
+            "`{path}` on {lines} names no file that ships there. It ships as written \
+             (section 4 rule 26)"
+        )
+    };
+    assert_eq!(
+        plain_path_warnings(&warnings),
+        [
+            (
+                note.as_str(),
+                "path-not-shipped",
+                missing("scripts/gone.py", "lines 5, 11").as_str()
+            ),
+            (
+                note.as_str(),
+                "path-not-shipped",
+                missing("./gone.sh", "line 8").as_str()
+            ),
+        ]
+    );
+    assert!(author(&vfs).contains(body), "{}", author(&vfs));
+}
+
+#[test]
+fn a_plain_path_to_a_file_the_skill_ships_does_not_warn() {
+    let vfs = vault(&[
+        (
+            AUTHOR,
+            &skill("Run `scripts/run.py`, ./scripts/run.py and scripts/lib. See ./SKILL.md."),
+        ),
+        ("skills/author/scripts/run.py", "pass\n"),
+        ("skills/author/scripts/lib/a.py", "pass\n"),
+        // From its own folder and from the skill's.
+        (
+            "skills/author/references/guide.md",
+            "See ./more.md, ../scripts/run.py and scripts/run.py.\n",
+        ),
+        ("skills/author/references/more.md", "More.\n"),
+    ]);
+    let warnings = build(&vfs).unwrap();
+    assert!(plain_path_warnings(&warnings).is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_missing_plain_path_in_a_reference_warns_from_either_folder() {
+    let vfs = vault(&[
+        (AUTHOR, &skill("Author.")),
+        ("skills/author/scripts/run.py", "pass\n"),
+        ("scripts/tool", "tool\n"),
+        (
+            "skills/author/references/guide.md",
+            "scripts/gone.py ../scripts/gone.py ../scripts/tool ../../../scripts/gone \
+             ../notes/x.md\n",
+        ),
+    ]);
+    let warnings = build(&vfs).unwrap();
+    let found = plain_path_warnings(&warnings);
+    let details: Vec<&str> = found.iter().map(|(_, _, detail)| *detail).collect();
+    assert_eq!(details.len(), 3, "{details:?}");
+    assert!(details[0].starts_with("`scripts/gone.py` on line 1 names no file"));
+    assert!(details[1].starts_with("`../scripts/gone.py` on line 1 names no file"));
+    assert!(details[2].starts_with("`../scripts/tool`"), "{details:?}");
+    assert!(
+        details[2].contains("write `${PLUGIN_ROOT}/scripts/tool`"),
+        "{details:?}"
+    );
+}
+
+#[test]
+fn a_plain_path_to_a_plugin_shared_file_warns_with_the_spelling_that_works() {
+    let vfs = vault(&[
+        (AUTHOR, &skill("Run scripts/tool.")),
+        ("scripts/tool", "tool\n"),
+        ("commands/deploy/deploy.md", &skill("Run scripts/tool.")),
+    ]);
+    let warnings = build(&vfs).unwrap();
+    let found = plain_path_warnings(&warnings);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for (_, reason, detail) in found {
+        assert_eq!(reason, "path-not-shipped");
+        assert!(
+            detail.contains("write `${PLUGIN_ROOT}/scripts/tool`"),
+            "{detail}"
+        );
+    }
+}
+
+#[test]
+fn a_plain_path_that_climbs_out_of_the_plugin_warns() {
+    let vfs = vault(&[
+        (
+            AUTHOR,
+            &skill("Use ../../../shared/tool and ../other/x.md."),
+        ),
+        // One folder deeper, the same path stays in the pack.
+        (
+            "skills/author/references/guide.md",
+            "Use ../../../shared/tool.\n",
+        ),
+        ("references/style.md", "Use ../../x.\n"),
+    ]);
+    let warnings = build(&vfs).unwrap();
+    let found = plain_path_warnings(&warnings);
+    let files: Vec<&str> = found.iter().map(|(path, _, _)| *path).collect();
+    assert_eq!(
+        files,
+        [
+            format!("{PLUGIN}/references/style.md"),
+            format!("{PLUGIN}/{AUTHOR}")
+        ]
+    );
+    for (_, reason, _) in &found {
+        assert_eq!(*reason, "path-outside-plugin");
+    }
+    assert!(
+        found[1]
+            .2
+            .contains("`../../../shared/tool` on line 5 climbs out of the plugin"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_file_shared_by_two_plugins_warns_once_about_a_plain_path() {
+    let vfs = vault(&[(AUTHOR, &skill("Follow [[style]]."))]);
+    put(
+        &vfs,
+        "marketplaces/acme/shared/references/style.md",
+        "Run scripts/gone.py.\n",
+    );
+    let other = "marketplaces/acme/plugins/other";
+    put(
+        &vfs,
+        &format!("{other}/other.md"),
+        "---\nversion: 1.0.0\n---\n",
+    );
+    put(
+        &vfs,
+        &format!("{other}/skills/check/check.md"),
+        &skill("Follow [[style]]."),
+    );
+    let warnings = build(&vfs).unwrap();
+    assert_eq!(plain_path_warnings(&warnings).len(), 1, "{warnings:?}");
+}

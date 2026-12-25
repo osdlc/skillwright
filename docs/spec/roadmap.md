@@ -137,7 +137,7 @@ In:
     [osdlc/osdlc#651](https://github.com/osdlc/osdlc/pull/651) are merged, and
     markdown-link 0.11.0 carries both osdlc PRs. Move to it. Then delete
     `code_regions`, `opens_markdown_link`, `is_blank_line`,
-    `written_destination` and most of `markdown_destinations`. Use
+    `written_destination` (these four are done) and most of `markdown_destinations`. Use
     `relative_link` in place of `markdown_at` and `relative_path`. Use
     vfs-walk for the output scan. Drop markdown-contract. About -380.
 11. **One frontmatter reader.** Drop serde_yaml. One removed-key table. Use
@@ -280,9 +280,9 @@ In:
 - A qualified call, `/[[<p>:<s>]]`, for a name two plugins share.
 - A link into another plugin's folder stays refused. The error names the file
   and says to move it to `shared/`.
-- [#147](https://github.com/osdlc/skillwright/issues/147): warn on a plain
-  path that looks like it leaves the plugin. Also check Markdown under
-  `scripts/` and `assets/`, the part [#144](https://github.com/osdlc/skillwright/issues/144)
+- [#147](https://github.com/osdlc/skillwright/issues/147), done: warn on a
+  plain path that looks like it leaves the plugin. Still to do: check Markdown
+  under `scripts/` and `assets/`, the part [#144](https://github.com/osdlc/skillwright/issues/144)
   left open.
 - Evidence for rendering: run the [#148](https://github.com/osdlc/skillwright/issues/148)
   and [#149](https://github.com/osdlc/skillwright/issues/149) probes, and
@@ -630,7 +630,7 @@ Section 3 (`hooks/` holds only `hooks.json`) and section 4 rule 23 (Cursor).
 | [#150](https://github.com/osdlc/skillwright/issues/150) Agent Plugins / Antigravity `${PLUGIN_ROOT}` | M2 | Answer the Agent Plugins half from the spec. Antigravity needs a probe. |
 | [#149](https://github.com/osdlc/skillwright/issues/149) Codex `${PLUGIN_ROOT}` in SKILL.md | M2 | Add a fixture skill and a Codex run. |
 | [#148](https://github.com/osdlc/skillwright/issues/148) Codex relative paths | M2 | Run the `plugin-layout` probe. It is evidence for section 4 rule 19, which M2's rendering relies on. |
-| [#147](https://github.com/osdlc/skillwright/issues/147) Warn on plain paths outside the plugin | M2 | Takes in the unchecked Markdown under `scripts/` and `assets/`. |
+| [#147](https://github.com/osdlc/skillwright/issues/147) Warn on plain paths outside the plugin | M2 | Done: spec section 4 rule 26. The unchecked Markdown under `scripts/` and `assets/` stays in M2. |
 | [#144](https://github.com/osdlc/skillwright/issues/144) Published links | Close: fixed | v2 drops `.md` from labels, links shared notes from the pack root and refuses links to missing files. |
 | [#142](https://github.com/osdlc/skillwright/issues/142) publish collision checks | Close: obsolete | Its ownership-across-runs design goes into M3's brief. |
 | [#141](https://github.com/osdlc/skillwright/issues/141) bump: scan once, baseline in memory | M0 step 9 | Retitle: "reuse the run's scan and build the ref baseline in memory". The in-memory baseline is an M1 stretch. |
@@ -640,8 +640,8 @@ Section 3 (`hooks/` holds only `hooks.json`) and section 4 rule 23 (Cursor).
 | [#77](https://github.com/osdlc/skillwright/issues/77) resolve_run repeats the loader | Close: fixed | `resolve_run` calls the core `load_vault`. |
 | [#76](https://github.com/osdlc/skillwright/issues/76) One root-file loader | Close: fixed | One `read_root_file`. |
 | [#51](https://github.com/osdlc/skillwright/issues/51) adopt in reverse | Close: obsolete | Folded into M5 (agent-adapt's parse direction). |
-| [#50](https://github.com/osdlc/skillwright/issues/50) Compile scans twice | M0 step 10 | Closes with [osdlc/osdlc#649](https://github.com/osdlc/osdlc/pull/649). |
-| [#47](https://github.com/osdlc/skillwright/issues/47) Leftover `[[` gaps | M0 step 10 | Retitle: "undefined reference links, and brackets inside a call in code". |
+| [#50](https://github.com/osdlc/skillwright/issues/50) Compile scans twice | M0 step 10 | Done: the code ranges and the written destination come from markdown-link. |
+| [#47](https://github.com/osdlc/skillwright/issues/47) Leftover `[[` gaps | M0 step 10 | Done: markdown-link needs a definition for a reference link, and code is literal in v2. |
 | [#46](https://github.com/osdlc/skillwright/issues/46) Valid Markdown refused | M0 step 10 | Closes with [osdlc/osdlc#649](https://github.com/osdlc/osdlc/pull/649). |
 | [#42](https://github.com/osdlc/skillwright/issues/42) markdown-db | Close | `markdown-db` is not in this repo. Transfer it to osdlc/osdlc (corpus-schema) or close it. |
 | [#4](https://github.com/osdlc/skillwright/issues/4) Migration gaps | Close | Every gap is closed. |

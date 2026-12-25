@@ -1,11 +1,12 @@
 //! The scanner: every link, embed, call, escape, Markdown link and
 //! plugin-root path in a body, and every `[[` that is none of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use markdown_link::code::{CodeRules, code_ranges};
 use markdown_link::{
-    AbandonReason, AbandonedLink, BodyLink, BodyLinkKind, ScanOptions, scan_body_with,
+    AbandonReason, AbandonedLink, BodyLink, BodyLinkKind, ScanOptions, scan_body_with, split_alias,
 };
 
 use crate::hooks_file::{RootKind, plugin_root_refs};
@@ -65,7 +66,7 @@ impl<'a> WikiToken<'a> {
             start,
             end,
             kind,
-            destination: written_destination(inner),
+            destination: split_alias(inner).0.trim(),
             target,
             fragment,
             alias: alias.filter(|alias| !alias.is_empty()),
@@ -76,7 +77,7 @@ impl<'a> WikiToken<'a> {
 /// How this pass reads a body's links: code by `skill-export`'s rules,
 /// links in HTML comments skipped, and `[[#Heading]]` a link to the note it
 /// is written in.
-const SCAN: ScanOptions = ScanOptions {
+pub(super) const SCAN: ScanOptions = ScanOptions {
     code_rules: CodeRules::SkillExport,
     skip_html_comments: true,
     self_links: true,
@@ -295,9 +296,12 @@ pub(super) fn plugin_root_tokens(markdown: &str) -> Vec<WikiToken<'_>> {
 /// with the whole link as written, such as `[t](x.md)` or `[t]: x.md`.
 fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
     let code = code_ranges(markdown, SCAN.code_rules);
+    let comments = comment_ranges(markdown, &code);
     let live = |at: usize| {
-        !code.iter().any(|range| range.contains(&at))
-            && markdown[..at].rfind("<!--") <= markdown[..at].rfind("-->")
+        !code
+            .iter()
+            .chain(&comments)
+            .any(|range| range.contains(&at))
     };
     let inline = markdown
         .match_indices("](")
@@ -343,6 +347,56 @@ fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
             Some((url, link))
         })
         .collect()
+}
+
+/// Each HTML comment in `markdown`, whose code is `code`. `markdown-link`
+/// decides what opens one. It does not export its comments, so a probe
+/// wikilink is put after each `<!--` that is not in code, all in one scan: a
+/// probe it does not read is in a comment. A comment runs to the next `-->`,
+/// or to the end.
+pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
+    const PROBE: &str = "[[x]]";
+    let mut probed = String::new();
+    // Each opener, and where its probe starts in `probed`.
+    let mut openers = Vec::new();
+    let mut copied = 0;
+    for (start, opener) in markdown.match_indices("<!--") {
+        if code.iter().any(|range| range.contains(&start)) {
+            continue;
+        }
+        // The dashes of `<!-->` or `<!--->` and its `>` may end an earlier
+        // comment, so the probe goes after them.
+        let rest = &markdown[start + opener.len()..];
+        let closer = [">", "->"].into_iter().find(|end| rest.starts_with(end));
+        let after = start + opener.len() + closer.map_or(0, str::len);
+        probed.push_str(&markdown[copied..after]);
+        openers.push((start, probed.len()));
+        probed.push_str(PROBE);
+        copied = after;
+    }
+    if openers.is_empty() {
+        return Vec::new();
+    }
+    probed.push_str(&markdown[copied..]);
+    let read: BTreeSet<usize> = scan_body_with(&probed, &SCAN)
+        .links
+        .iter()
+        .map(|link| link.byte_start)
+        .collect();
+
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (start, probe) in openers {
+        let inside = found.last().is_some_and(|last| start < last.end);
+        if inside || read.contains(&probe) {
+            continue;
+        }
+        let after = start + "<!--".len();
+        let end = markdown[after..]
+            .find("-->")
+            .map_or(markdown.len(), |close| after + close + "-->".len());
+        found.push(start..end);
+    }
+    found
 }
 
 /// Whether `[label]: rest` is a link reference definition: a label with no
@@ -393,17 +447,6 @@ fn link_open(markdown: &str, close: usize) -> Option<usize> {
         }
     }
     None
-}
-
-/// A link's text before any `|`, trimmed, as written, without the `\` that
-/// escapes the pipe in a table cell.
-fn written_destination(inner: &str) -> &str {
-    inner
-        .split_once('|')
-        .map_or(inner, |(before, _)| {
-            before.strip_suffix('\\').unwrap_or(before)
-        })
-        .trim()
 }
 
 /// `markdown-link`'s heading or block as the fragment selectors read it: a
@@ -524,6 +567,53 @@ mod tests {
         assert!(found("[[guide]]: read this first.\n").is_empty());
         assert!(found("[Note]: keep this short.\n").is_empty());
         assert!(found("[a]: x.md \"open\n").is_empty());
+    }
+
+    /// A `<!--` in code opens no comment, so a link after it is still read.
+    #[test]
+    fn a_comment_opener_in_code_hides_no_markdown_link() {
+        let body = "Open with `<!--`. [a](a.md) <!-- [b](b.md) --> [c](c.md)\n<!-- [d](d.md)";
+        let found: Vec<&str> = markdown_destinations(body)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        assert_eq!(found, ["a.md", "c.md"]);
+    }
+
+    /// Markdown links and wikilinks agree on what is in a comment.
+    #[test]
+    fn every_reader_ends_a_comment_at_the_same_place() {
+        for (body, live) in [
+            ("Type <!-- to open.\n\n[[x]] [x](x.md)", true),
+            ("a <!-- b\n\nc --> [[x]] [x](x.md)", true),
+            ("a <!-- b\n \t\r\n[[x]] [x](x.md) -->", true),
+            ("a <!-- b\n[[x]] [x](x.md) -->", false),
+            ("a <!-- [[x]] [x](x.md)\n-->", false),
+            ("<!-- b\n\n[[x]] [x](x.md)", false),
+            ("  <!-- b\n\n[[x]] [x](x.md) -->", false),
+            ("<!-- b\n\n--> [[x]] [x](x.md)", true),
+            (
+                "Type <!-- to open; see [[x]] [x](x.md).\n```html\n<!-- c -->\n```\n",
+                true,
+            ),
+            ("a <!-- b\n```\nc\n```\n[[x]] [x](x.md) -->", true),
+            ("\u{a0}<!-- b\n\n[[x]] [x](x.md)", true),
+            ("a <!-- b\n\u{a0}\n[[x]] [x](x.md) -->", false),
+            ("a <!-- b\n<pre>c</pre>\n[[x]] [x](x.md) -->", true),
+            ("<!--> [[x]] [x](x.md)", false),
+            (
+                "a <!-- b --> <!-- c\n\n<!-- d <!-- e --> [[x]] [x](x.md)",
+                true,
+            ),
+            ("a <!-- b\n\nc <!-- [[x]] [x](x.md) -->", false),
+            ("a <!-- [[x]] [x](x.md) <!--> b", false),
+            ("a <!-- [[x]] [x](x.md) <!---> b", false),
+            ("a <!-- <!---> [[x]] [x](x.md) <!-- b", true),
+            ("[a <!-- [[x]] [x](x.md) -->", false),
+        ] {
+            assert_eq!(scan_wiki_tokens(body, true).len() == 1, live, "{body:?}");
+            assert_eq!(markdown_destinations(body).len() == 1, live, "{body:?}");
+        }
     }
 
     #[test]
