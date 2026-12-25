@@ -349,8 +349,11 @@ fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Each HTML comment in `markdown`, whose code is `code`: from a `<!--` that
-/// is not in code to its `-->`, or to the end when it has none.
+/// Each HTML comment in `markdown`, whose code is `code`, by the rule
+/// `markdown-link` skips links in comments by, which it does not export. A
+/// `<!--` in code opens none. One that starts a line runs to the next `-->`,
+/// or to the end when there is none. One later in a line is text unless its
+/// `-->` comes before a blank line.
 pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -360,12 +363,31 @@ pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range
         if code.iter().any(|range| range.contains(&start)) {
             continue;
         }
-        at = markdown[at..]
-            .find("-->")
-            .map_or(markdown.len(), |close| at + close + "-->".len());
-        found.push(start..at);
+        let line_start = markdown[..start].rfind('\n').map_or(0, |end| end + 1);
+        let close = markdown[at..].find("-->").map(|close| at + close);
+        let end = if markdown[line_start..start].trim().is_empty() {
+            close.map_or(markdown.len(), |close| close + "-->".len())
+        } else {
+            match close {
+                Some(close) if !has_blank_line(&markdown[at..close]) => close + "-->".len(),
+                _ => continue,
+            }
+        };
+        found.push(start..end);
+        at = end;
     }
     found
+}
+
+/// Whether a line inside `text`, not its first or last, is blank.
+fn has_blank_line(text: &str) -> bool {
+    let mut inner = text.split('\n').skip(1).peekable();
+    while let Some(line) = inner.next() {
+        if inner.peek().is_some() && line.trim().is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `[label]: rest` is a link reference definition: a label with no
@@ -541,12 +563,30 @@ mod tests {
     /// A `<!--` in code opens no comment, so a link after it is still read.
     #[test]
     fn a_comment_opener_in_code_hides_no_markdown_link() {
-        let body = "Open with `<!--`. [a](a.md) <!-- [b](b.md) --> [c](c.md) <!-- [d](d.md)";
+        let body = "Open with `<!--`. [a](a.md) <!-- [b](b.md) --> [c](c.md)\n<!-- [d](d.md)";
         let found: Vec<&str> = markdown_destinations(body)
             .into_iter()
             .map(|(d, _)| d)
             .collect();
         assert_eq!(found, ["a.md", "c.md"]);
+    }
+
+    /// Markdown links and wikilinks agree on what is in a comment.
+    #[test]
+    fn every_reader_ends_a_comment_at_the_same_place() {
+        for (body, live) in [
+            ("Type <!-- to open.\n\n[[x]] [x](x.md)", true),
+            ("a <!-- b\n\nc --> [[x]] [x](x.md)", true),
+            ("a <!-- b\n \t\r\n[[x]] [x](x.md) -->", true),
+            ("a <!-- b\n[[x]] [x](x.md) -->", false),
+            ("a <!-- [[x]] [x](x.md)\n-->", false),
+            ("<!-- b\n\n[[x]] [x](x.md)", false),
+            ("  <!-- b\n\n[[x]] [x](x.md) -->", false),
+            ("<!-- b\n\n--> [[x]] [x](x.md)", true),
+        ] {
+            assert_eq!(scan_wiki_tokens(body, true).len() == 1, live, "{body:?}");
+            assert_eq!(markdown_destinations(body).len() == 1, live, "{body:?}");
+        }
     }
 
     #[test]

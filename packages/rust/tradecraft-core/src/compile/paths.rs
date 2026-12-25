@@ -167,8 +167,8 @@ fn on_lines(lines: &[usize]) -> String {
 /// with its byte offset. A path runs over the characters of rule 16. Left
 /// out are a path in a link, an embed, a call or a plugin-root path, which
 /// the build reads itself; one in an example of a link in code; one in a URL
-/// or an HTML comment; a folder, ending in `/`; and one with a placeholder in or right after it, such as
-/// `scripts/<name>.py`.
+/// or an HTML comment; a folder, ending in `/`; and one with a placeholder in
+/// or right after it, such as `scripts/<name>.py`.
 fn plain_paths(body: &str) -> Vec<(usize, &str)> {
     let is_path = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
     let mut found = Vec::new();
@@ -293,6 +293,10 @@ mod tests {
         assert_eq!(
             found("Open it with `<!--`.\n\nRun scripts/a.py. <!-- scripts/b.py --> ./c.sh"),
             ["scripts/a.py", "./c.sh"]
+        );
+        assert_eq!(
+            found("Type <!-- to open.\n\nRun scripts/a.py."),
+            ["scripts/a.py"]
         );
         assert_eq!(found("`if [[ -f scripts/a.py ]]; then`"), ["scripts/a.py"]);
         assert_eq!(found("`[ -f ./a.sh ]` [see ./b.sh]"), ["./a.sh", "./b.sh"]);
