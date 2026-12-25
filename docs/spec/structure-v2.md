@@ -693,7 +693,8 @@ harness's own form (decision D9).
     write it unbraced, `$PLUGIN_ROOT/x`. The shell reads it the same way, and
     the build leaves it alone. There is no escape form.
 26. A skill's own file named by a plain relative path, such as `scripts/x.py`
-    in its `SKILL.md`, is text. It ships as written and is not checked. Like
+    in its `SKILL.md`, is text. It ships as written, and a mistake in it is a
+    warning, not an error (see below). Like
     every relative path in skill text, it is relative to the file it is written
     in, and the model resolves it before using it (rule 19). The model may
     paste it as written, which runs it from the project folder. What each
@@ -708,6 +709,23 @@ harness's own form (decision D9).
 
     Use `${PLUGIN_ROOT}/<path>` for a file the build should check, and for any
     file outside the skill's folder.
+
+    The build warns about a plain path, in prose or code, that looks wrong. It
+    cannot be sure, because a skill may show a path of the user's own project:
+
+    | Warning | When |
+    |---|---|
+    | `path-not-shipped` | The path starts with `scripts/`, `references/`, `assets/` or `./`, and no file ships there. A path in a skill's `references/` may start from its own folder or from the skill's. When the plugin or the marketplace has a shared file at that path, the warning gives the `${PLUGIN_ROOT}/<path>` to write. |
+    | `path-outside-plugin` | The path's `..` segments climb out of the plugin's folder. |
+
+    - A warning names the file, the path and each line the path is on.
+    - The path runs over the characters of rule 16.
+    - These are not read: a URL, an absolute path, a folder ending in `/`, a
+      path with a placeholder such as `scripts/<name>.py` or `scripts/*.py`, a
+      path in an HTML comment, and a path in a link, an embed or a plugin-root
+      path, which has its own rules.
+    - The files read are the Markdown files of rule 15. An embedded note is
+      checked where it ships itself.
 
 ## 5. Transclusion
 

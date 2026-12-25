@@ -151,7 +151,7 @@ impl<'a> Renderer<'a> {
 
     /// Where the output `output_path` lands in a pack laid out as Claude
     /// Code's.
-    fn pack_path_of(&self, output_path: &str) -> String {
+    pub(super) fn pack_path_of(&self, output_path: &str) -> String {
         match (&self.skill_base, output_path) {
             (_, "SKILL.md") => self.entry_pack.clone(),
             (Some(base), _) => format!("{base}/{output_path}"),

@@ -328,14 +328,23 @@ impl Renderer<'_> {
         if file.is_marketplace_shared() {
             self.shared.insert(file.path.clone());
         }
+        Self::landing(&file.place).ok_or_else(|| {
+            Unreachable::no_link_may_reach(&file.rel)
+                .refuse(&self.relative_or_verbatim(from_file), written)
+        })
+    }
+
+    /// Where a file at `place` lands in a pack, `None` for one no link may
+    /// reach.
+    pub(super) fn landing(place: &Place) -> Option<PackTarget> {
         let component = |kind: EntityKind, name: &str| {
             Some(LinkedComponent {
                 kind,
                 name: name.to_owned(),
             })
         };
-        match &file.place {
-            Place::ComponentNote { kind, name } => Ok(PackTarget {
+        match place {
+            Place::ComponentNote { kind, name } => Some(PackTarget {
                 path: component_note_path(*kind, name),
                 component: component(*kind, name),
                 note: true,
@@ -344,18 +353,17 @@ impl Renderer<'_> {
                 skill: Some(skill),
                 path,
                 ..
-            } => Ok(PackTarget {
+            } => Some(PackTarget {
                 path: format!("skills/{skill}/{path}"),
                 component: component(EntityKind::Skill, skill),
                 note: false,
             }),
-            Place::Shared { path, .. } => Ok(PackTarget {
+            Place::Shared { path, .. } => Some(PackTarget {
                 path: path.clone(),
                 component: None,
                 note: false,
             }),
-            _ => Err(Unreachable::no_link_may_reach(&file.rel)
-                .refuse(&self.relative_or_verbatim(from_file), written)),
+            _ => None,
         }
     }
 }
