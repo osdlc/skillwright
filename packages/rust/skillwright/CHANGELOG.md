@@ -32,6 +32,7 @@ Output:
 
 - `bump --changed-since` scans the vault once, not once more per marketplace. ([#141](https://github.com/osdlc/skillwright/issues/141))
 - When git fails, `bump --changed-since` prints everything git reported, not only its first line. ([#178](https://github.com/osdlc/skillwright/pull/178))
+- `bump --changed-since` finds git on absolute `PATH` entries only. A git that cannot run is reported as that, not as a folder outside any repository. ([#178](https://github.com/osdlc/skillwright/pull/178))
 - A build plans every marketplace once, not twice (once to check, once to write).
 - A build refuses with `output-changed`, writing nothing, when an owned path in `dist/<m>/` changed while it waited for confirmation.
 - A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
