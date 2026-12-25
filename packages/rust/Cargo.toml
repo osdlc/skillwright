@@ -39,10 +39,11 @@ js-sys = "0.3.103"
 quote = "1.0.40"
 # 1.0.220 is the first serde that pins its own serde_derive.
 serde = { version = "1.0.220", features = ["derive"] }
-serde_json = "1.0.100"
-# 0.9.13 is the floor markdown-contract 0.5 sets; 0.9.4 was the first
+# 1.0.127 is the floor markdown-contract 0.10.3 sets.
+serde_json = "1.0.127"
+# 0.9.20 is the floor markdown-contract 0.10.3 sets; 0.9.4 was the first
 # serde_yaml that rejects a duplicate mapping key.
-serde_yaml = "0.9.13"
+serde_yaml = "0.9.20"
 sha2 = "0.10"
 # `full` for function bodies, `extra-traits` for `Debug` on `syn::Type`.
 syn = { version = "2.0.100", features = ["full", "extra-traits"] }
@@ -55,13 +56,15 @@ wasm-bindgen = "=0.2.126"
 # The osdlc library crates, from crates.io.
 agent-adapt = "0.19.2"
 frontmatter-lossless = "1.1.2"
-markdown-contract = { version = "0.10.0", default-features = false }
-markdown-link = "0.12.0"
+markdown-contract = { version = "0.10.3", default-features = false }
+# 0.12.2 is the floor markdown-contract 0.10.3 sets.
+markdown-link = "0.12.2"
 path-guard = "0.3.3"
 typed-git = "0.25.0"
 vfs-seam = { version = "0.3.0", default-features = false }
 vfs-walk = "0.3.0"
-yaml-splice = "0.5.0"
+# 0.5.2 is the floor markdown-link 0.12.2 sets.
+yaml-splice = "0.5.2"
 
 # The member crate others depend on, also named by version so a published
 # manifest points at crates.io. release-plz publishes it before skillwright.
