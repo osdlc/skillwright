@@ -932,7 +932,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skillwright"
-version = "0.12.4"
+version = "0.13.0"
 dependencies = [
  "chrono",
  "clap",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "tradecraft-core"
-version = "0.51.1"
+version = "0.52.0"
 dependencies = [
  "agent-adapt",
  "frontmatter-lossless",

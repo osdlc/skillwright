@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.13.0) - 2026-12-25
+
 ### Added
 
 - Plugins of one marketplace can embed and link the same file: put it in `marketplaces/<m>/shared/`, and `build` copies it into each pack that uses it. `bump --changed-since` bumps every plugin that uses a changed shared file. ([#156](https://github.com/osdlc/skillwright/issues/156))
@@ -29,12 +31,11 @@ Output:
 ### Changed
 
 - `bump --changed-since` scans the vault once, not once more per marketplace. ([#141](https://github.com/osdlc/skillwright/issues/141))
+- When git fails, `bump --changed-since` prints everything git reported, not only its first line. ([#178](https://github.com/osdlc/skillwright/pull/178))
 - A build plans every marketplace once, not twice (once to check, once to write).
 - A build refuses with `output-changed`, writing nothing, when an owned path in `dist/<m>/` changed while it waited for confirmation.
 - A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
 - A `build.harnesses` name that is not a harness is refused as `` `<name>` is not a harness `` and names the first such name only.
-
-## [0.12.4](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.12.4) - 2026-12-21
 
 ### Dependencies
 
