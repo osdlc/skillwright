@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use markdown_link::code::{CodeRules, code_ranges};
 use markdown_link::{
-    AbandonReason, AbandonedLink, BodyLink, BodyLinkKind, ScanOptions, scan_body_with,
+    AbandonReason, AbandonedLink, BodyLink, BodyLinkKind, ScanOptions, scan_body_with, split_alias,
 };
 
 use crate::hooks_file::{RootKind, plugin_root_refs};
@@ -65,7 +65,7 @@ impl<'a> WikiToken<'a> {
             start,
             end,
             kind,
-            destination: written_destination(inner),
+            destination: split_alias(inner).0.trim(),
             target,
             fragment,
             alias: alias.filter(|alias| !alias.is_empty()),
@@ -393,17 +393,6 @@ fn link_open(markdown: &str, close: usize) -> Option<usize> {
         }
     }
     None
-}
-
-/// A link's text before any `|`, trimmed, as written, without the `\` that
-/// escapes the pipe in a table cell.
-fn written_destination(inner: &str) -> &str {
-    inner
-        .split_once('|')
-        .map_or(inner, |(before, _)| {
-            before.strip_suffix('\\').unwrap_or(before)
-        })
-        .trim()
 }
 
 /// `markdown-link`'s heading or block as the fragment selectors read it: a
