@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.51.1](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.51.1) - 2026-12-25
+
 ### Added
 
 - `marketplaces/<m>/shared/` holds files several plugins use, in `references/`, `scripts/` and `assets/`. A component, a plugin's own reference or a hook links, embeds or names one as if it were the plugin's own, and each pack that uses it gets a copy. `model::Plugin::shared` lists them as `model::SharedFile`, `model::Resolved::shared` holds the ones a component uses, and `LayoutFile::is_marketplace_shared`, `SharedDir::as_str` and `layout::SHARED_DIR` are added. ([#156](https://github.com/osdlc/skillwright/issues/156))
