@@ -62,5 +62,7 @@ from the marketplace with that harness's own tooling.
    `marketplaces/osdlc/plugins/skillwright/skillwright.md` (`skillwright bump skillwright`). Merge
    the pull request.
 2. Push the tag `plugin/vX.Y.Z` on main, where `X.Y.Z` is that `version`.
-3. The `plugin-release` workflow opens a pull request on `osdlc/marketplace` that replaces only
-   this plugin's pack and manifest entry. Merging it publishes the plugin.
+3. The `plugin-release` workflow opens a pull request on `osdlc/marketplace` that points this
+   plugin's entry in `plugins.json` at the tagged commit. The marketplace's own
+   `scripts/assemble.mjs` copies the packs from `plugin/dist/osdlc/` there. Merging it publishes
+   the plugin.
