@@ -910,7 +910,7 @@ fn load_hooks_files(
                 reason: "cursor-hooks-left-out".to_owned(),
                 detail: format!(
                     "plugin `{plugin}`'s Cursor pack ships no hooks from `{PLUGIN_HOOKS_PATH}`: \
-                     Cursor does not document its plugin-root variable for hook commands"
+                     skillwright does not write Cursor hooks yet"
                 ),
             });
         }
