@@ -6,8 +6,9 @@ use std::path::Path;
 
 use serde::Serialize;
 use tradecraft_core::{
-    CoreError, DiscoveredComponent, ExportMode, ExportReport, ExportUnit, Harness, LoadedVault,
-    NativeVfs, PatchScheme, UnitStatus, VaultReport, VaultRequest, build_vault, owned_paths,
+    BuildOptions, DiscoveredComponent, DiscoveryReport, ExportMode, ExportReport, ExportUnit,
+    Harness, LoadedVault, NativeVfs, PatchScheme, UnitStatus, VaultReport, owned_paths,
+    plan_scanned,
 };
 
 use super::baseline::Baseline;
@@ -105,9 +106,8 @@ fn holds_a_plugin_manifest(dir: &Path, roots: &[Harness]) -> bool {
     })
 }
 
-/// The one marketplace's report from a request for one, or what refused it.
-fn one_report(report: Result<VaultReport, CoreError>) -> Result<ExportReport, String> {
-    let mut report = report.map_err(|err| err.reason())?;
+/// The one marketplace's report from a plan of one, or what refused it.
+fn one_report(mut report: VaultReport) -> Result<ExportReport, String> {
     if let Some(refusal) = report.refused.pop() {
         return Err(refusal.reason());
     }
@@ -123,6 +123,7 @@ pub(super) fn run_changed(
     flags: &BumpFlags,
     ctx: &mut CommandContext<'_>,
     loaded: &LoadedVault,
+    scan: &DiscoveryReport,
     plugins: &[&DiscoveredComponent],
     since: &str,
     scheme: PatchScheme,
@@ -134,6 +135,7 @@ pub(super) fn run_changed(
     let run = Changed {
         flags,
         loaded,
+        scan,
         plugins,
         since,
         scheme,
@@ -173,6 +175,8 @@ pub(super) fn run_changed(
 struct Changed<'a> {
     flags: &'a BumpFlags,
     loaded: &'a LoadedVault,
+    /// The run's one scan of the vault.
+    scan: &'a DiscoveryReport,
     plugins: &'a [&'a DiscoveredComponent],
     since: &'a str,
     scheme: PatchScheme,
@@ -219,11 +223,16 @@ impl Changed<'_> {
         market: &str,
     ) -> Result<ExportReport, i32> {
         let (flags, since) = (self.flags, self.since);
-        let mut request = VaultRequest::for_marketplace(&self.loaded.root, market);
-        request.options.mode = ExportMode::Check;
-        request.options.harnesses.clone_from(&flags.run.harnesses);
-        request.options.compare_with = Some(baseline.root(market));
-        one_report(build_vault(&NativeVfs, &request))
+        // `compare_with` takes one marketplace's tree, so the plan covers one.
+        let mut loaded = self.loaded.clone();
+        loaded.marketplaces.retain(|m| m.name == market);
+        let mut options = BuildOptions::default();
+        options.mode = ExportMode::Check;
+        options.harnesses.clone_from(&flags.run.harnesses);
+        options.compare_with = Some(baseline.root(market));
+        plan_scanned(&NativeVfs, &loaded, self.scan, &options)
+            .map_err(|err| err.reason())
+            .and_then(|plan| one_report(plan.report()))
             .map_err(|err| failed(ctx.err, &format!("comparing against `{since}`"), &err))
     }
 

@@ -26,6 +26,7 @@ Output:
 
 ### Changed
 
+- `bump --changed-since` scans the vault once, not once more per marketplace. ([#141](https://github.com/osdlc/skillwright/issues/141))
 - A build plans every marketplace once, not twice (once to check, once to write).
 - A build refuses with `output-changed`, writing nothing, when an owned path in `dist/<m>/` changed while it waited for confirmation.
 - A note that is not UTF-8 or whose frontmatter does not parse is no longer reported as `reading <path>: <what>`. It is `<path>: <what>` in the list of skipped notes, and `unreadable-note: <path>: <what>` on its own.
