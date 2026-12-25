@@ -349,45 +349,34 @@ fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Each HTML comment in `markdown`, whose code is `code`, by the rule
-/// `markdown-link` skips links in comments by, which it does not export. A
-/// `<!--` in code opens none. One that starts a line runs to the next `-->`,
-/// or to the end when there is none. One later in a line is text unless its
-/// `-->` comes before a blank line.
+/// Each HTML comment in `markdown`, whose code is `code`. `markdown-link`
+/// decides what opens one: it does not export its comments, so it is asked by
+/// [`opens_comment`]. A comment runs to the next `-->`, or to the end.
 pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(skip) = markdown[at..].find("<!--") {
         let start = at + skip;
         at = start + "<!--".len();
-        if code.iter().any(|range| range.contains(&start)) {
+        if code.iter().any(|range| range.contains(&start)) || !opens_comment(markdown, at) {
             continue;
         }
-        let line_start = markdown[..start].rfind('\n').map_or(0, |end| end + 1);
-        let close = markdown[at..].find("-->").map(|close| at + close);
-        let end = if markdown[line_start..start].trim().is_empty() {
-            close.map_or(markdown.len(), |close| close + "-->".len())
-        } else {
-            match close {
-                Some(close) if !has_blank_line(&markdown[at..close]) => close + "-->".len(),
-                _ => continue,
-            }
-        };
-        found.push(start..end);
-        at = end;
+        at = markdown[at..]
+            .find("-->")
+            .map_or(markdown.len(), |close| at + close + "-->".len());
+        found.push(start..at);
     }
     found
 }
 
-/// Whether a line inside `text`, not its first or last, is blank.
-fn has_blank_line(text: &str) -> bool {
-    let mut inner = text.split('\n').skip(1).peekable();
-    while let Some(line) = inner.next() {
-        if inner.peek().is_some() && line.trim().is_empty() {
-            return true;
-        }
-    }
-    false
+/// Whether the `<!--` that ends at byte `after`, not in code, opens a comment:
+/// `markdown-link` then skips a wikilink put right after it.
+fn opens_comment(markdown: &str, after: usize) -> bool {
+    let probed = format!("{}[[x]]{}", &markdown[..after], &markdown[after..]);
+    !scan_body_with(&probed, &SCAN)
+        .links
+        .iter()
+        .any(|link| link.byte_start == after)
 }
 
 /// Whether `[label]: rest` is a link reference definition: a label with no
@@ -583,6 +572,16 @@ mod tests {
             ("<!-- b\n\n[[x]] [x](x.md)", false),
             ("  <!-- b\n\n[[x]] [x](x.md) -->", false),
             ("<!-- b\n\n--> [[x]] [x](x.md)", true),
+            (
+                "Type <!-- to open; see [[x]] [x](x.md).\n```html\n<!-- c -->\n```\n",
+                true,
+            ),
+            ("a <!-- b\n```\nc\n```\n[[x]] [x](x.md) -->", true),
+            ("\u{a0}<!-- b\n\n[[x]] [x](x.md)", true),
+            ("a <!-- b\n\u{a0}\n[[x]] [x](x.md) -->", false),
+            ("a <!-- b\n<pre>c</pre>\n[[x]] [x](x.md) -->", true),
+            ("<!--> [[x]] [x](x.md)", false),
+            ("[a <!-- [[x]] [x](x.md) -->", false),
         ] {
             assert_eq!(scan_wiki_tokens(body, true).len() == 1, live, "{body:?}");
             assert_eq!(markdown_destinations(body).len() == 1, live, "{body:?}");
