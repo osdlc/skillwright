@@ -64,14 +64,17 @@ build:
 | `build` | Yes, with consent | It is the verb that writes. |
 | `build --dry-run` | No. It lists them, and says the result is for the files as they are now. | It writes nothing. |
 | `check` | Never, trusted or not | It must not write to the source tree, and it runs in CI on other people's pull requests. |
-| `bump` | Never | `--changed-since <ref>` builds an old commit in a temporary folder, and consent for today's vault does not cover it. |
+| `bump` | Never | `--changed-since <ref>` builds an old commit in a temporary folder, and consent for today's vault does not cover it. See rule 18. |
 | `init` | Never | It reads no root file. |
 | tradecraft-core, tradecraft-wasm | Never | The core parses the steps and returns them. Only the CLI starts a program, so an app that embeds the core cannot run one by accident. |
 
 ### Consent
 
 4. Steps run only when one of these holds:
-   - the vault is trusted on this machine, granted with `skillwright trust`;
+   - the vault is trusted on this machine, granted with `skillwright trust`,
+     and its steps are the ones that were trusted. The grant is for the vault
+     root plus a digest of `build.before`, so a step that is added or edited
+     asks again, and so does another vault at the same path with other steps;
    - this run has `--trust`, which covers one run and is never saved;
    - on a terminal, the user answers yes to a prompt that lists the steps. The
      default is no, and a yes covers one run.
@@ -88,10 +91,13 @@ build:
    control characters escaped so that a step cannot hide part of itself from
    the terminal.
 9. The plugin's own skills tell an agent to stop and ask the person when a
-   build reports untrusted steps, and never to add `--trust` by itself.
+   build reports untrusted steps, and never to add `--trust` by itself. They
+   and the guide also say to build someone else's branch with `--no-steps`.
 
 What consent does not cover: a trusted step still runs with all of the user's
-rights. There is no sandbox. Trust also lasts when the vault changes (see Q2).
+rights. There is no sandbox. The digest covers the step's line and not what it
+runs: after `gh pr checkout`, a trusted `bun run bundle` runs the
+`package.json` of that pull request. That is what `--no-steps` is for (Q2).
 
 ### Running them
 
@@ -118,6 +124,14 @@ rights. There is no sandbox. Trust also lasts when the vault changes (see Q2).
     mean nothing after a `git clone`, which gives every file the time of the
     checkout. The task runner that CI uses can say this properly.
 
+### `bump --changed-since`
+
+18. A ref whose root file declares steps is refused as a baseline, with exit 2.
+    Its build holds only what is committed, and a step's output usually is
+    not, so the build would fail or count every such file as a change. The
+    message names the steps and the way that works today: build the old version
+    yourself and pass its folder, `--changed-since <dir>`.
+
 ### Older versions
 
 skillwright 0.12 warns that `build.before` is not a key it reads, ignores it,
@@ -129,8 +143,9 @@ is the only sign.
 - [`trust-repo`](https://github.com/osdlc/osdlc/tree/main/packages/rust/trust-repo),
   our own crate, is this consent model: a grant per folder kept outside every
   checkout, plus a flag for one run. `customs` in dev uses it, with the same
-  two spellings, `customs trust` and `--trust`. skillwright would use it as it
-  is.
+  two spellings, `customs trust` and `--trust`. It keys a grant on the folder
+  alone. The digest needs an addition there first; its TypeScript twin already
+  has grants for a named scope, which the Rust crate has not ported.
 - [`command-seam`](https://github.com/osdlc/osdlc/tree/main/packages/rust/command-seam),
   our own crate, starts programs without a shell, looks a name up on the
   absolute `PATH` entries (`which_absolute`), and has a fake for tests.
@@ -142,11 +157,13 @@ is the only sign.
 
 - **Q1. Build it now, or wait?** Recommendation: wait for the need described
   above. Moving dev's vaults to v2 is what will show it.
-- **Q2. Does trust end when the steps change?** `trust-repo` keys a grant on
-  the folder, so a trusted vault that pulls a new step runs it. Recommendation:
-  accept that, as `customs` does. A digest of the steps would ask again when a
-  line of `build.before` changed but not when `package.json` did, which looks
-  safer than it is. Rule 8 prints the steps every time.
+- **Q2. Does trust end when the steps change?** Recommendation: yes, by the
+  digest in rule 4. Without it, a maintainer who trusted their vault once and
+  then checks out an outside pull request runs any step it adds, unasked. The
+  digest stops that, the cheapest attack. It does not stop a pull request that
+  changes the script a trusted step calls. The other choice is `customs`'
+  rule, where a grant lasts until it is withdrawn: simpler, but it leaves both
+  cases open.
 - **Q3. What does a grant cover: the vault root or the whole repository?**
   Recommendation: the vault root. That is the folder whose steps run, and a
   repository can hold several vaults. The cost is one grant per worktree.
@@ -164,6 +181,9 @@ is the only sign.
       with no grant.
 - [ ] `build --yes` with untrusted steps exits 2, writes nothing, and names
       `skillwright trust` and `--trust`.
+- [ ] A step added or edited after the grant does not run without new consent.
+- [ ] `bump --changed-since <ref>` over a ref that declares steps exits 2 and
+      names `--changed-since <dir>`.
 - [ ] `--trust` runs the steps once and saves nothing.
 - [ ] A file a step makes is in the same build's pack.
 - [ ] A failing second step stops the third, leaves `dist/` byte for byte as it
