@@ -413,6 +413,9 @@ impl Translator {
         let format = self.format();
         let published = self.published_name(plugin, skill.name())?;
         let mut projection = projection_of(skill, |body| self.render_body(plugin, body))?;
+        if let Some((path, bytes)) = self.take_sidecar(&mut projection)? {
+            tree.insert(&format!("{base}/skills/{published}/{path}"), bytes, false);
+        }
         projection.content.name = published.clone();
         mark_generated(&mut projection, skill.path());
         let files = project_skill(&projection, profile.runtime, self.0.as_str())?;
@@ -433,6 +436,40 @@ impl Translator {
             );
         }
         Ok(())
+    }
+
+    /// The file beside `SKILL.md` that holds the fields of this harness's
+    /// [`SkillSidecar`](super::profile::SkillSidecar), as its path in the
+    /// skill's folder and its bytes. Takes those fields out of the block, so
+    /// they do not reach the frontmatter too. `None` when the skill sets none.
+    ///
+    /// # Errors
+    ///
+    /// [`CoreError::Projection`] when the fields do not serialize.
+    fn take_sidecar(
+        self,
+        projection: &mut SkillProjection,
+    ) -> Result<Option<(&'static str, Vec<u8>)>, CoreError> {
+        let Some(sidecar) = self.format().policy.skill_sidecar else {
+            return Ok(None);
+        };
+        let Some(block) = projection.content.overrides.get_mut(self.0.as_str()) else {
+            return Ok(None);
+        };
+        let (fields, rest): (serde_json::Map<_, _>, serde_json::Map<_, _>) = std::mem::take(block)
+            .into_iter()
+            .partition(|(key, _)| sidecar.keys.contains(&key.as_str()));
+        *block = rest;
+        if fields.is_empty() {
+            return Ok(None);
+        }
+        let yaml = serde_yaml::to_string(&fields).map_err(|err| {
+            CoreError::Projection(format!(
+                "{}: {}: {err}",
+                projection.content.name, sidecar.path
+            ))
+        })?;
+        Ok(Some((sidecar.path, yaml.into_bytes())))
     }
 
     /// One command into a pack, at `<base>/commands/<name>.<ext>`. Called

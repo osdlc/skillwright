@@ -130,6 +130,21 @@ pub struct PluginPolicy {
     /// The override keys this harness reads on a subagent and nowhere else.
     /// `agent_adapt` declares them with every other key.
     pub agent_only_overrides: &'static [&'static str],
+    /// The file beside a `SKILL.md` that this harness reads more of a skill's
+    /// fields from. `None` when it reads the `SKILL.md` alone.
+    pub skill_sidecar: Option<SkillSidecar>,
+}
+
+/// A file beside a `SKILL.md` that holds fields a harness does not read from
+/// the skill's frontmatter. A skill's own harness block sets them, and the
+/// build writes the file to that harness's pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillSidecar {
+    /// The file, relative to the skill's folder.
+    pub path: &'static str,
+    /// The block keys that go to the file and not to the frontmatter. Each is
+    /// a mapping. A skill does not inherit them: they describe one skill.
+    pub keys: &'static [&'static str],
 }
 
 /// Where a harness reads a plugin from, and how its pack is shaped: its
@@ -187,6 +202,8 @@ impl BlockKeys {
     fn of(harness: Harness, policy: &PluginPolicy) -> Self {
         let mut component = harness.accepted_override_keys();
         component.remove(crate::keys::NAME_KEY);
+        let sidecar = policy.skill_sidecar.map_or(&[][..], |sidecar| sidecar.keys);
+        component.extend(sidecar.iter().map(|key| (*key).to_owned()));
         let member: BTreeMap<EntityKind, BTreeSet<String>> = EntityKind::ALL
             .into_iter()
             .map(|kind| {
@@ -198,6 +215,7 @@ impl BlockKeys {
                 keys.retain(|key| {
                     let key = key.as_str();
                     !policy.agent_only_overrides.contains(&key)
+                        && !sidecar.contains(&key)
                         && !policy.manifest_fields.contains(&key)
                         && !policy.entry_fields.contains(&key)
                 });
@@ -344,6 +362,13 @@ const CODEX_MANIFEST_FIELDS: &[&str] = &[
 const CODEX_MARKETPLACE_FIELDS: &[&str] = &["name", "interface", "plugins"];
 /// Codex's marketplace entry keys.
 const CODEX_ENTRY_FIELDS: &[&str] = &["name", "source", "policy", "category"];
+/// Codex's metadata file for one skill
+/// (<https://learn.chatgpt.com/docs/build-skills>, retrieved 2026-12-25). The
+/// knowledge file's `skill-frontmatter/extensions` fact lists the same keys.
+const CODEX_SKILL_SIDECAR: SkillSidecar = SkillSidecar {
+    path: "agents/openai.yaml",
+    keys: &["interface", "policy", "dependencies"],
+};
 /// Cursor's `plugin.json` keys, the docs' and the schema's.
 const CURSOR_MANIFEST_FIELDS: &[&str] = &[
     "name",
@@ -459,6 +484,7 @@ const CLAUDE: HarnessProfile = HarnessProfile {
         entry_fields: CLAUDE_ENTRY_FIELDS,
         naming_choice: false,
         agent_only_overrides: CLAUDE_AGENT_ONLY_OVERRIDES,
+        skill_sidecar: None,
     },
 };
 
@@ -490,6 +516,7 @@ const CODEX: HarnessProfile = HarnessProfile {
         entry_fields: CODEX_ENTRY_FIELDS,
         naming_choice: false,
         agent_only_overrides: &[],
+        skill_sidecar: Some(CODEX_SKILL_SIDECAR),
     },
 };
 
@@ -517,6 +544,7 @@ const CURSOR: HarnessProfile = HarnessProfile {
         entry_fields: CURSOR_ENTRY_FIELDS,
         naming_choice: true,
         agent_only_overrides: &[],
+        skill_sidecar: None,
     },
 };
 
@@ -543,6 +571,7 @@ const PI: HarnessProfile = HarnessProfile {
         entry_fields: &[],
         naming_choice: true,
         agent_only_overrides: &[],
+        skill_sidecar: None,
     },
 };
 
@@ -784,7 +813,8 @@ impl Harness {
 
     /// The keys of this harness's block a member of `kind` takes from its
     /// plugin: the keys `kind` accepts, less those a plugin's own manifests
-    /// read and those the harness reads on a subagent alone.
+    /// read, those the harness reads on a subagent alone and those of the
+    /// harness's [`SkillSidecar`].
     pub(crate) fn member_block_keys(self, kind: EntityKind) -> &'static BTreeSet<String> {
         &self.format().block_keys.member[&kind]
     }

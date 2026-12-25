@@ -894,7 +894,9 @@ flowchart LR
      manifest, such as Codex's `interface` and Claude Code's `metadata`, and
      `description`, `version`, `displayName` and `source`. A plugin never
      takes them;
-   - in any block, a key the member's kind does not accept.
+   - in any block, a key the member's kind does not accept;
+   - in any `codex:` block, the keys of a skill's `agents/openai.yaml`
+     (section 8 rule 7). They describe one skill.
 
    The keys use the harness's own spelling, so a block holds `displayName`,
    not `display_name`. The manifest, entry and marketplace key lists of each
@@ -963,6 +965,29 @@ flowchart LR
      | `bare` | plugins `tools` and `ops` each have a skill `review` | remove `bare` from one, or rename one skill |
      | `prefixed` | plugin `a-b`'s skill `c` and plugin `a`'s skill `b-c` are both `a-b-c` | rename one |
 
+7. Codex reads a skill's display fields, invocation policy and tool
+   dependencies from `agents/openai.yaml` in the skill's folder, not from its
+   frontmatter
+   ([Codex docs](https://learn.chatgpt.com/docs/build-skills)). A skill's
+   `codex:` block sets them, and the build writes the file to the Codex pack
+   only:
+
+   ```yaml
+   codex:
+     interface:
+       display_name: Run a load test
+       short_description: Start a load test and record the results
+     policy:
+       allow_implicit_invocation: false
+   ```
+
+   - The keys are `interface`, `policy` and `dependencies`. Each must be a
+     mapping, and ships as written: the build does not check the fields
+     inside, or rewrite a call or link in them.
+   - A skill that sets none of the three gets no file.
+   - An `agents/` folder in a skill is still refused (section 11 case 4), and
+     the error names the `codex:` block.
+
 ## 9. Bundling and output
 
 ### Where output goes
@@ -1022,6 +1047,7 @@ pack folder from the table above.
 | A file in `marketplaces/<m>/shared/` that the plugin uses | The same place as the plugin's own: `<pack>/references/`, `<pack>/scripts/` or `<pack>/assets/` | Each whose pack holds something that uses it (section 3 rule 18) |
 | `skills/<s>/<s>.md` | `<pack>/skills/<s>/SKILL.md`, compiled | All. Cursor and Pi name the folder `<p>-<s>` unless `naming: bare` is set for them (section 8 rule 6). |
 | `skills/<s>/references/`, `scripts/`, `assets/` | The same names inside the skill's folder | All |
+| `interface`, `policy` and `dependencies` in a skill's `codex:` block | `<pack>/skills/<s>/agents/openai.yaml` (section 8 rule 7) | Codex only |
 | `commands/<c>/<c>.md` | `<pack>/commands/<c>.md`, compiled | Claude Code only |
 | `hooks/hooks.json` | The harness's hooks file in `<pack>` | Claude Code, Codex. Not Cursor, for now (section 4 rule 23). |
 | `agents/<a>/<a>.md` | Nothing. No pack contains an agent. | None |

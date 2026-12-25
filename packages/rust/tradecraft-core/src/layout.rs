@@ -1152,6 +1152,14 @@ impl Walk<'_> {
                 self.free(&child, &what)?;
             } else if entry.is_dir && never {
                 self.free(&child, &Free::NeverShip(child.clone()))?;
+            } else if skill && entry.is_dir && entry.name == "agents" {
+                self.problems.add(
+                    Case::KindFolderOutOfPlace,
+                    format!(
+                        "{child}/ (Codex's `agents/openai.yaml` is built from the `codex:` block \
+                         in `{note}`)"
+                    ),
+                );
             } else {
                 self.unlisted(&child, &entry, &allowed);
             }

@@ -57,7 +57,9 @@ To add a skill, create `marketplaces/<m>/plugins/<p>/skills/<s>/<s>.md`. To add 
   with `build.harnesses` in `skillwright.md`, or `--harness <name>` for one run.
 - `claude:`, `codex:`, `cursor:` and `pi:` hold fields only that harness reads. `cursor:` and
   `pi:` take `naming: bare` on a plugin to keep plain skill names; by default those two harnesses
-  name a skill `<p>-<s>`.
+  name a skill `<p>-<s>`. On a skill, `codex:` takes `interface`, `policy` and `dependencies`,
+  which the build writes to the skill's `agents/openai.yaml` for Codex. Write that file's fields
+  there, such as `codex: {interface: {display_name: Review code}}`, not in an `agents/` folder.
 - `author`, `license`, `repository`, `homepage` and the harness blocks inherit: the
   note, then the plugin, then the marketplace, then `skillwright.md`. Set them once, high up.
 - `build:` is read only in `skillwright.md`.

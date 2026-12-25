@@ -308,6 +308,17 @@ pub(crate) fn component_type(kind: EntityKind, key: &str) -> Option<FieldType> {
     crate::keys::lookup(kind, key)?.shape.field_type()
 }
 
+/// The type of `key` in a skill's or command's block for `harness`: a mapping
+/// for a key of the harness's [`crate::harness::profile::SkillSidecar`], else
+/// [`component_type`].
+pub(crate) fn component_block_type(harness: Harness, key: &str) -> Option<FieldType> {
+    let sidecar = harness.profile().plugin.skill_sidecar;
+    if sidecar.is_some_and(|sidecar| sidecar.keys.contains(&key)) {
+        return Some(OBJECT);
+    }
+    component_type(EntityKind::Skill, key)
+}
+
 impl Shape {
     /// The kinds of value this shape takes, as the bare spec-key check and a
     /// harness block read them. `None` for a shape with its own check.

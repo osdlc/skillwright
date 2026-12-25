@@ -695,6 +695,27 @@ fn case_4_kind_folders_out_of_place() {
     }
 }
 
+/// Codex's metadata file is built, not authored, and the refusal says so.
+#[test]
+fn an_agents_folder_in_a_skill_names_the_codex_block() {
+    let files = plugin(
+        "acme",
+        "tools",
+        &[
+            ("skills/review/review.md", SKILL),
+            ("skills/review/agents/openai.yaml", "interface: {}\n"),
+        ],
+    );
+    let said = refusal(&vault_of(&files));
+    assert!(
+        said.contains(
+            "skills/review/agents/ (Codex's `agents/openai.yaml` is built from the `codex:` \
+             block in `review.md`)"
+        ),
+        "{said}"
+    );
+}
+
 #[test]
 fn case_5_marketplaces_inside_marketplaces() {
     let files = plugin(
