@@ -715,7 +715,7 @@ harness's own form (decision D9).
 
     | Warning | When |
     |---|---|
-    | `path-not-shipped` | The path starts with `scripts/`, `references/`, `assets/` or `./`, and no file ships there. A path in a skill's `references/` may start from its own folder or from the skill's. When the plugin or the marketplace has a shared file at that path, the warning gives the `${PLUGIN_ROOT}/<path>` to write. |
+    | `path-not-shipped` | The path starts with `scripts/`, `references/`, `assets/` or `./`, or a `../` path leads to one of those folders of the same skill, and no file ships there. A path in a skill's `references/` may start from its own folder or from the skill's. When the plugin or the marketplace has a shared file at that path, the warning gives the `${PLUGIN_ROOT}/<path>` to write. |
     | `path-outside-plugin` | The path's `..` segments climb out of the plugin's folder. |
 
     - A warning names the file, the path and each line the path is on.
@@ -723,7 +723,8 @@ harness's own form (decision D9).
     - These are not read: a URL, an absolute path, a folder ending in `/`, a
       path with a placeholder such as `scripts/<name>.py` or `scripts/*.py`, a
       path in an HTML comment, and a path in a link, an embed or a plugin-root
-      path, which has its own rules.
+      path, which has its own rules. An example of a link in code is not
+      read either.
     - The files read are the Markdown files of rule 15. An embedded note is
       checked where it ships itself.
 

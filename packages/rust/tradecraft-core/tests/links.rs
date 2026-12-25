@@ -1683,6 +1683,31 @@ fn a_plain_path_to_a_file_the_skill_ships_does_not_warn() {
 }
 
 #[test]
+fn a_missing_plain_path_in_a_reference_warns_from_either_folder() {
+    let vfs = vault(&[
+        (AUTHOR, &skill("Author.")),
+        ("skills/author/scripts/run.py", "pass\n"),
+        ("scripts/tool", "tool\n"),
+        (
+            "skills/author/references/guide.md",
+            "scripts/gone.py ../scripts/gone.py ../scripts/tool ../../../scripts/gone \
+             ../notes/x.md\n",
+        ),
+    ]);
+    let warnings = build(&vfs).unwrap();
+    let found = plain_path_warnings(&warnings);
+    let details: Vec<&str> = found.iter().map(|(_, _, detail)| *detail).collect();
+    assert_eq!(details.len(), 3, "{details:?}");
+    assert!(details[0].starts_with("`scripts/gone.py` on line 1 names no file"));
+    assert!(details[1].starts_with("`../scripts/gone.py` on line 1 names no file"));
+    assert!(details[2].starts_with("`../scripts/tool`"), "{details:?}");
+    assert!(
+        details[2].contains("write `${PLUGIN_ROOT}/scripts/tool`"),
+        "{details:?}"
+    );
+}
+
+#[test]
 fn a_plain_path_to_a_plugin_shared_file_warns_with_the_spelling_that_works() {
     let vfs = vault(&[
         (AUTHOR, &skill("Run scripts/tool.")),

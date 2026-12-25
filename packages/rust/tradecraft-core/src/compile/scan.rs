@@ -2,6 +2,7 @@
 //! plugin-root path in a body, and every `[[` that is none of them.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use markdown_link::code::{CodeRules, code_ranges};
 use markdown_link::{
@@ -76,7 +77,7 @@ impl<'a> WikiToken<'a> {
 /// How this pass reads a body's links: code by `skill-export`'s rules,
 /// links in HTML comments skipped, and `[[#Heading]]` a link to the note it
 /// is written in.
-const SCAN: ScanOptions = ScanOptions {
+pub(super) const SCAN: ScanOptions = ScanOptions {
     code_rules: CodeRules::SkillExport,
     skip_html_comments: true,
     self_links: true,
@@ -295,9 +296,12 @@ pub(super) fn plugin_root_tokens(markdown: &str) -> Vec<WikiToken<'_>> {
 /// with the whole link as written, such as `[t](x.md)` or `[t]: x.md`.
 fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
     let code = code_ranges(markdown, SCAN.code_rules);
+    let comments = comment_ranges(markdown, &code);
     let live = |at: usize| {
-        !code.iter().any(|range| range.contains(&at))
-            && markdown[..at].rfind("<!--") <= markdown[..at].rfind("-->")
+        !code
+            .iter()
+            .chain(&comments)
+            .any(|range| range.contains(&at))
     };
     let inline = markdown
         .match_indices("](")
@@ -343,6 +347,25 @@ fn markdown_destinations(markdown: &str) -> Vec<(&str, &str)> {
             Some((url, link))
         })
         .collect()
+}
+
+/// Each HTML comment in `markdown`, whose code is `code`: from a `<!--` that
+/// is not in code to its `-->`, or to the end when it has none.
+pub(super) fn comment_ranges(markdown: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(skip) = markdown[at..].find("<!--") {
+        let start = at + skip;
+        at = start + "<!--".len();
+        if code.iter().any(|range| range.contains(&start)) {
+            continue;
+        }
+        at = markdown[at..]
+            .find("-->")
+            .map_or(markdown.len(), |close| at + close + "-->".len());
+        found.push(start..at);
+    }
+    found
 }
 
 /// Whether `[label]: rest` is a link reference definition: a label with no
@@ -513,6 +536,17 @@ mod tests {
         assert!(found("[[guide]]: read this first.\n").is_empty());
         assert!(found("[Note]: keep this short.\n").is_empty());
         assert!(found("[a]: x.md \"open\n").is_empty());
+    }
+
+    /// A `<!--` in code opens no comment, so a link after it is still read.
+    #[test]
+    fn a_comment_opener_in_code_hides_no_markdown_link() {
+        let body = "Open with `<!--`. [a](a.md) <!-- [b](b.md) --> [c](c.md) <!-- [d](d.md)";
+        let found: Vec<&str> = markdown_destinations(body)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        assert_eq!(found, ["a.md", "c.md"]);
     }
 
     #[test]

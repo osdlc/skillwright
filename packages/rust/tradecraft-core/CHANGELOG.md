@@ -16,6 +16,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 - A call in a plugin's shared `references/` follows `naming: bare`. It was written with the plugin prefix, which names no skill there.
 - A warning about a file in `marketplaces/<m>/shared/` is reported once, not once for each plugin that uses the file.
+- A Markdown link after a `<!--` in code is checked and rewritten. The `<!--` was read as the start of a comment.
 
 ### Breaking
 
