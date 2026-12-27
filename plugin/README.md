@@ -29,7 +29,7 @@ root; install from `osdlc/marketplace`.
 
 ## Build
 
-The plugin is built with the skillwright CLI in this repository, as the `plugin` workflow does.
+The plugin is built with the skillwright CLI in this repository, as the `rust` workflow does.
 From the repository root:
 
 ```sh
@@ -41,7 +41,7 @@ cargo run --locked -p skillwright -- check --vault ../../plugin
 Or use an installed `skillwright` from `plugin/`: `skillwright build --yes`, then
 `skillwright check`.
 
-The `plugin` workflow runs the same build and fails if `plugin/` differs from what is committed.
+The `rust` workflow runs the same build and fails if `plugin/` differs from what is committed.
 Commit the rebuilt files with the change to the notes. The build must also print no warning:
 `skillwright/tests/repo_plugin.rs` checks that, and `scripts/plugin-notes.test.ts` checks that the
 notes teach no removed command or flag.

@@ -63,7 +63,7 @@ script needs:
 - `wasm-bindgen` 0.2.126 (`cargo install wasm-bindgen-cli --version 0.2.126`);
 - `wasm-opt` from binaryen `version_131`.
 
-In CI, the `packages` job in `.github/workflows/ts.yml` builds `wasm/` on
+In CI, the `ts` job in `.github/workflows/ts.yml` builds `wasm/` on
 every pull request before it builds and tests the package, so the tests run
 against the pull request's own Rust. It uploads the build as the
 `tradecraft-wasm` artifact, kept for 7 days. The compiler can emit different
@@ -86,7 +86,7 @@ cp tradecraft-typegen/generated/core.generated.ts ../ts/tradecraft-wasm/src/core
 
 `cargo test -p tradecraft-typegen` fails when the crate's file is behind the
 Rust source. A test in this package fails when its copy differs from the
-crate's. The `typegen` job in `.github/workflows/rust.yml` also compares the two.
+crate's. The `rust` job in `.github/workflows/rust.yml` also compares the two.
 
 ## Code style
 

@@ -23,8 +23,8 @@
 #
 # `ts-checks` is false: the shared workflow's build step would also build
 # tradecraft-wasm, which needs the Rust-built wasm. The package builds in its
-# own `prepack`, and the `ts` workflow's `packages` job runs publint and attw
-# on the pack for every pull request.
+# own `prepack`, and the `ts` workflow runs publint and attw on the
+# pack for every pull request.
 #
 # The pull request that merged ran the `ts` checks; this workflow does not run
 # them again.
