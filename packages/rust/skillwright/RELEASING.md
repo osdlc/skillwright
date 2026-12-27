@@ -22,7 +22,8 @@ flowchart TD
     A[Change merged to main] --> B[release-plz.yml: release-pr]
     B --> C[Release PR: version bump and changelog]
     C -->|owner merges| D[release-plz.yml: plan]
-    D -->|"auth = token (first release) or oidc"| E{{crates-io environment approval}}
+    D -->|"auth = token (first release) or oidc"| M[release-plz.yml: macos tests]
+    M -->|pass| E{{crates-io environment approval}}
     E -->|owner approves| F[release-plz.yml: release]
     F --> G[crates.io: skillwright X.Y.Z]
     F --> H["Tag skillwright/vX.Y.Z + GitHub Release"]
@@ -54,8 +55,11 @@ flowchart TD
    - `token` when a crate has never been published (its first release);
    - `oidc` (trusted publishing) for new versions of existing crates.
    A run that needs both is refused. See [First release of a crate](#first-release-of-a-crate).
-4. **Approve.** The `release` job waits for approval of the `crates-io`
-   environment. The owner approves it in the Actions tab.
+   Then `macos` runs clippy and the tests on macOS, on the commit being
+   released. If it fails, nothing is published: re-run it, or merge a fix. It
+   can wait an hour or more for a macOS runner.
+4. **Approve.** Once `macos` passes, the `release` job waits for approval
+   of the `crates-io` environment. The owner approves it in the Actions tab.
 5. **Publish and tag.** `release` publishes each new crate version, then the
    App pushes the tag `skillwright/vX.Y.Z` and creates the GitHub Release.
 6. **Binary release.** The tag starts `skillwright-release.yml`:
@@ -265,6 +269,7 @@ trusted once, so the tap and trust commands come before `brew install`.
 |---|---|---|
 | No release PR opens after more changes merged, and `release-pr` logs "Only changelog will be updated" | A merged version is still unpublished, so release-plz keeps that version for the later changes | Do not approve the older pending run. Raise the version and changelog by hand in a PR, then merge it and approve its release before anything else merges |
 | `plan` refuses the run | A first release and a trusted release are both pending | Release one first; hold the other |
+| `release` is skipped although `plan` found a new version | `macos` failed or was cancelled | Read its log, then re-run failed jobs or merge a fix |
 | `release` waits forever | The `crates-io` approval was not given | Approve it in the Actions tab |
 | `npm` fails with `404 Not Found - PUT` | The package or its trusted publisher does not exist | Stage the package (see [First release on npm](release/README.md#first-release-on-npm)), then re-run failed jobs |
 | `homebrew` fails: `private-key` input must be set | `RELEASE_PLZ_APP_PRIVATE_KEY` missing from `homebrew-tap` | Add it, then re-run failed jobs |

@@ -11,9 +11,10 @@
 #   the plugin, on the pinned toolchain.
 # - `rust-compat`: the MSRV and minimal-versions tests, each its own full
 #   build, and the release-plz dry run.
-# - `rust-macos`: clippy and tests on macOS, only after a merge to main and on
-#   a manual run. macOS runners are the scarcest, so a pull request does not
-#   wait for one.
+# - `rust-macos`: clippy and tests on macOS (rust-macos.yml), only after a merge
+#   to main and on a manual run. release-plz.yml runs them before a
+#   release too. macOS runners are the scarcest, so a pull request does not wait
+#   for one.
 #
 # Require `rust` and `rust-compat` in the "Protect main" ruleset. Both always
 # run and report. The rust-changes action decides, as a step, which checks the
@@ -381,21 +382,4 @@ jobs:
   rust-macos:
     needs: rust
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.rust.outputs.rust == 'true' }}
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          components: clippy
-
-      - uses: ./.github/actions/rust-build-cache
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Test
-        run: cargo test --workspace --locked
+    uses: ./.github/workflows/rust-macos.yml
