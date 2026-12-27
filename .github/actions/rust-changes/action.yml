@@ -1,0 +1,63 @@
+# Says which Rust-side checks a run needs, from the paths it changed. A job
+# runs it as a step after actions/checkout, not as a job of its own: every
+# extra job waits in the runner queue, often far longer than it runs.
+#
+# The caller checks out with `fetch-depth: 2` or more, so a push can be
+# compared with the commit before it, and grants `pull-requests: read`.
+name: rust-changes
+description: Decide which Rust, plugin and release checks this run needs.
+
+outputs:
+  rust:
+    description: "'true' when a path the Rust checks read changed."
+    value: ${{ steps.diff.outputs.rust }}
+  plugin:
+    description: "'true' when the plugin, or the CLI that builds it, may have changed."
+    value: ${{ steps.diff.outputs.plugin }}
+  release:
+    description: "'true' when the release dry run is needed: a release file changed, or this is not a pull request and `rust` is true."
+    value: ${{ steps.diff.outputs.release }}
+
+runs:
+  using: composite
+  steps:
+    # A pull request lists its files through the API, with the old name of a
+    # renamed file. A push compares the pushed commit with the one before it,
+    # with renames split into a delete and an add. A manual run, a new branch,
+    # or a diff that fails, runs everything.
+    - name: Which paths changed?
+      id: diff
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EVENT: ${{ github.event_name }}
+        PR: ${{ github.event.pull_request.number }}
+        BEFORE: ${{ github.event.before }}
+        AFTER: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        files='*'
+        case "$EVENT" in
+          pull_request)
+            files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+            ;;
+          push)
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+              files="$(git diff --name-only --no-renames "$BEFORE" "$AFTER" 2>/dev/null || echo '*')"
+            fi
+            ;;
+        esac
+
+        changed() {
+          if [ "$files" = '*' ] || grep -qE "$1" <<<"$files"; then echo true; else echo false; fi
+        }
+
+        ci='\.github/workflows/rust\.yml$|\.github/actions/rust-'
+        rust="$(changed "^(packages/rust/|packages/ts/tradecraft-wasm/src/core\.generated\.ts$|docs/reference/fields\.md$|\.github/workflows/release-plz\.yml$|scripts/crates-io-|$ci)")"
+        plugin="$(changed "^(plugin/|packages/rust/(skillwright|tradecraft-core)/|packages/rust/(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$|$ci)")"
+        # What the dry run reads besides the crates' sources, which
+        # `cargo package` in the `rust` job already covers.
+        release="$(changed "^(packages/rust/(.*/)?Cargo\.toml$|packages/rust/(release-plz|rust-toolchain)\.toml$|\.github/workflows/release-plz\.yml$|scripts/crates-io-|$ci)")"
+        if [ "$EVENT" != pull_request ]; then release="$rust"; fi
+
+        printf 'rust=%s\nplugin=%s\nrelease=%s\n' "$rust" "$plugin" "$release" | tee -a "$GITHUB_OUTPUT"

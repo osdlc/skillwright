@@ -11,7 +11,7 @@
 # `wasm-release` is the size profile in packages/rust/Cargo.toml.
 #
 # The output is not committed. CI builds it with this script in the
-# `packages` job in ts.yml.
+# `ts` job in ts.yml.
 #
 # Pinned tool versions. The artifact is only reproducible with these:
 #   * wasm-bindgen CLI : 0.2.126   (must equal the wasm-bindgen crate pin in

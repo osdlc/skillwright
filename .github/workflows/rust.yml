@@ -1,16 +1,32 @@
-# Checks the Cargo workspace under packages/rust/ on every pull request and
-# push to main. The wasm for packages/ts/tradecraft-wasm/ is built by the
-# `packages` job in ts.yml, not here.
+# Checks the Cargo workspace under packages/rust/, and that the committed
+# plugin/ is what its vault builds to, on every pull request and push to main.
+# The wasm for packages/ts/tradecraft-wasm/ is built in ts.yml, not here.
 #
-# The workflow always runs, so its final `rust` job always reports. That job
-# is the one to require in the "Protect main" ruleset. A workflow-level
-# `paths` filter would leave a required check pending forever on a pull
-# request that touches no Rust file. Instead the `changes` job decides, and
-# the other jobs skip when nothing under the Rust paths changed. `rust`
-# passes when every job it needs passed or was skipped.
+# The jobs are few on purpose. Runners are shared with every other osdlc
+# repository, and a job here usually waits for one longer than it runs. So
+# checks that share a build are steps of one job, and a job is split off only
+# when its work is long:
 #
-# The toolchain is the pin in packages/rust/rust-toolchain.toml, except in
-# the `msrv` job (the workspace `rust-version`) and the `minimal-versions`
+# - `rust`: formatting, clippy, tests, docs, packaging, generated types and
+#   the plugin, on the pinned toolchain.
+# - `rust-compat`: the MSRV and minimal-versions tests, each its own full
+#   build, and the release-plz dry run.
+# - `rust-macos`: clippy and tests on macOS, only after a merge to main and on
+#   a manual run. macOS runners are the scarcest, so a pull request does not
+#   wait for one.
+#
+# Require `rust` and `rust-compat` in the "Protect main" ruleset. Both always
+# run and report. The rust-changes action decides, as a step, which checks the
+# changed paths need, and the other steps skip. A workflow-level `paths` filter
+# would leave a required check pending forever on a pull request that touches
+# no Rust file.
+#
+# A check step runs even when an earlier one failed (`!cancelled()`), so one
+# run reports every failure. The exception is the release-plz dry run, which
+# needs the steps before it to pass.
+#
+# The toolchain is the pin in packages/rust/rust-toolchain.toml, except for
+# the MSRV test (the workspace `rust-version`) and the minimal-versions
 # lockfile step (a dated nightly, for `-Z direct-minimal-versions`).
 #
 # Every action is pinned to a commit SHA; the comment names its release.
@@ -25,8 +41,11 @@ on:
 permissions:
   contents: read
 
+# A pull request keeps only its newest run. Each push to main gets a group of
+# its own: in a shared group a newer push cancels the one still pending, and
+# the paths it changed would then never reach `rust-macos`, which runs only here.
 concurrency:
-  group: rust-${{ github.ref }}
+  group: rust-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -39,78 +58,45 @@ defaults:
     working-directory: packages/rust
 
 jobs:
-  changes:
+  rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      rust: ${{ steps.diff.outputs.rust }}
-    defaults:
-      run:
-        working-directory: .
+      rust: ${{ steps.changes.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
 
-      # A pull request lists its files through the API, with the old name of
-      # a renamed file. A push compares the pushed commit with the one before
-      # it, with renames split into a delete and an add. A manual run, a new branch, or
-      # a diff that fails, runs everything.
-      - name: Did a Rust path change?
-        id: diff
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          files=""
-          case "$EVENT" in
-            pull_request)
-              files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --jq '.[] | .filename, (.previous_filename // empty)')"
-              ;;
-            push)
-              if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-                files="$(git diff --name-only --no-renames "$BEFORE" "$AFTER" 2>/dev/null || echo '*')"
-              else
-                files='*'
-              fi
-              ;;
-            *)
-              files='*'
-              ;;
-          esac
-          if [ "$files" = '*' ] || grep -qE '^(packages/rust/|packages/ts/tradecraft-wasm/src/core\.generated\.ts|docs/reference/fields\.md$|\.github/workflows/(rust|release-plz)\.yml$|\.github/actions/rust-|scripts/crates-io-)' <<<"$files"; then
-            echo "rust=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "rust=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  lint:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: ./.github/actions/rust-changes
+        id: changes
 
       - uses: ./.github/actions/rust-toolchain
+        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.plugin == 'true'
         with:
           components: rustfmt clippy
 
       - uses: ./.github/actions/rust-build-cache
+        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.plugin == 'true'
 
       - name: Format check
+        if: steps.changes.outputs.rust == 'true'
         run: cargo fmt --all --check
 
+      - name: Clippy
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+        run: cargo test --workspace --locked
+
       - name: Docs
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked
@@ -118,6 +104,7 @@ jobs:
       # The osdlc library crates come from crates.io. A `[patch]` that points
       # one at a local checkout must not reach main.
       - name: No cargo patch
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
         run: |
           set -euo pipefail
           if grep -nE '^\[patch' Cargo.toml; then
@@ -129,132 +116,18 @@ jobs:
       # a crate's `include` list fails here and not on crates.io. Crates with
       # `publish = false` are left out: they never ship.
       - name: Package
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
         run: |
           set -euo pipefail
           unpublished="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish == []) | "--exclude=" + .name')"
           # shellcheck disable=SC2086 # one flag per word
           cargo package --workspace --locked $unpublished
 
-  rust-test:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    name: rust test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        # Not Windows, on purpose. skillwright and tradecraft-core do not
-        # support it yet (their READMEs say so), and osdlc/osdlc did not test
-        # them there either.
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          components: clippy
-
-      - uses: ./.github/actions/rust-build-cache
-
-      # Per OS, because code behind `cfg(unix)` is only linted on that OS.
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Test
-        run: cargo test --workspace --locked
-
-  # Builds and tests on the workspace `rust-version` with a lockfile resolved
-  # fresh on that toolchain. resolver 3 then picks dependency versions that
-  # support it, as a consumer on that toolchain would get.
-  msrv:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Read rust-version
-        id: msrv
-        run: |
-          set -euo pipefail
-          v="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
-          test -n "$v"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-
-      - uses: ./.github/actions/rust-build-cache
-        with:
-          key: msrv
-
-      - name: Resolve a fresh lockfile
-        run: |
-          rm -f Cargo.lock
-          cargo generate-lockfile
-
-      - name: Test
-        run: cargo test --workspace --locked
-
-  # Resolves each crate's direct dependencies to the lowest versions its
-  # manifest allows, then tests. Catches a version requirement that is lower
-  # than what the code needs.
-  minimal-versions:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # A dated nightly, so a nightly regression cannot turn CI red on its
-      # own. Only the lockfile step uses it. Move the date when needed.
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          toolchain: nightly-2026-10-15
-
-      - name: Resolve direct dependencies to their minimal versions
-        run: cargo update -Z direct-minimal-versions
-
-      # Back to the pinned toolchain for the build and the tests.
-      - uses: ./.github/actions/rust-toolchain
-
-      - uses: ./.github/actions/rust-build-cache
-        with:
-          key: minimal-versions
-
-      - name: Test
-        run: cargo test --workspace --locked
-
-  # Checks that packages/ts/tradecraft-wasm/src/core.generated.ts is the file
-  # tradecraft-typegen writes from the Rust source.
-  typegen:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rust-toolchain
-
-      - uses: ./.github/actions/rust-build-cache
-
+      # Checks that packages/ts/tradecraft-wasm/src/core.generated.ts is the
+      # file tradecraft-typegen writes from the Rust source.
       - name: The package's core.generated.ts is the generator's output
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+        working-directory: .
         run: |
           set -euo pipefail
           cargo run --locked -q --manifest-path packages/rust/Cargo.toml -p tradecraft-typegen -- --check
@@ -264,45 +137,138 @@ jobs:
             exit 1
           fi
 
-  # Breaking changes are checked on the release pull request, not on each
-  # pull request: release-plz runs cargo-semver-checks there
-  # (`semver_check = true` in release-plz.toml). osdlc/osdlc's per-PR
-  # semver-version job did not move here.
-  #
-  # Runs release-plz as the release workflow does, but without publishing,
-  # tagging or pushing, so a bad release-plz.toml fails here and not after
-  # the merge. `release --dry-run` checks the config against each manifest
-  # and packages each crate whose version is not on crates.io yet.
-  # `update` runs in the throwaway checkout and its edits are discarded with
-  # it. The release-plz version is the one in release-plz.yml.
-  #
-  # The dry run publishes nothing, so a crate that needs the new version of
-  # another crate in the same run would not find it on crates.io. The real
-  # release publishes that crate first. So the dry run gets a cargo
-  # `[patch.crates-io]` that points each unpublished crate, and each
-  # workspace crate it reaches by path, at its local directory; see
-  # scripts/crates-io-unpublished-patch.ts.
-  release-plz:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+      # The plugin is built with the CLI from this commit, not a released
+      # binary. That keeps the check independent of a release, and a CLI change
+      # that alters the plugin's output fails here, in the pull request that
+      # makes it. The comparison covers every file under plugin/, including the
+      # built trees in plugin/dist/osdlc/.
+      - name: Build the plugin
+        id: plugin
+        if: ${{ !cancelled() && steps.changes.outputs.plugin == 'true' }}
+        run: cargo run --locked -p skillwright -- build --yes --vault ../../plugin
+
+      - name: The plugin build matches what is committed
+        if: ${{ !cancelled() && steps.plugin.outcome == 'success' }}
+        working-directory: .
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain -- plugin)" ]; then
+            git status --short -- plugin
+            git diff --stat -- plugin
+            echo "::error::plugin/ differs from its build. Run the build command in plugin/README.md and commit the result."
+            exit 1
+          fi
+
+      - name: Check the plugin
+        if: ${{ !cancelled() && steps.plugin.outcome == 'success' }}
+        run: cargo run --locked -p skillwright -- check --vault ../../plugin
+
+  rust-compat:
     runs-on: ubuntu-latest
     # cargo-binstall compiles release-plz when no prebuilt binary is found.
-    timeout-minutes: 20
+    timeout-minutes: 60
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: .
+      pull-requests: read
     steps:
+      # The whole history and the tags, for release-plz.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
+          fetch-depth: 0
+
+      - uses: ./.github/actions/rust-changes
+        id: changes
+
+      # MSRV: builds and tests on the workspace `rust-version` with a lockfile
+      # resolved fresh on that toolchain. resolver 3 then picks dependency
+      # versions that support it, as a consumer on that toolchain would get.
+      - name: Read rust-version
+        id: msrv
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          v="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/rust-toolchain
+        if: steps.changes.outputs.rust == 'true'
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      # One entry for both builds below. Cargo keeps the output of two
+      # toolchains apart in one target directory.
+      - uses: ./.github/actions/rust-build-cache
+        if: steps.changes.outputs.rust == 'true'
+
+      - name: Resolve a fresh lockfile
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          rm -f Cargo.lock
+          cargo generate-lockfile
+
+      - name: Test on the MSRV
+        if: steps.changes.outputs.rust == 'true'
+        run: cargo test --workspace --locked
+
+      # Minimal versions: resolves each crate's direct dependencies to the
+      # lowest versions its manifest allows, then tests. Catches a version
+      # requirement that is lower than what the code needs.
+      - name: Restore the committed lockfile
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+        run: git checkout -- Cargo.lock
+
+      # A dated nightly, so a nightly regression cannot turn CI red on its
+      # own. Only the lockfile step uses it. Move the date when needed.
+      - uses: ./.github/actions/rust-toolchain
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+        with:
+          toolchain: nightly-2026-10-15
+
+      - name: Resolve direct dependencies to their minimal versions
+        id: minimal
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+        run: cargo update -Z direct-minimal-versions
+
+      # Back to the pinned toolchain for the build and the tests.
+      - uses: ./.github/actions/rust-toolchain
+        if: ${{ !cancelled() && steps.changes.outputs.rust == 'true' }}
+
+      - name: Test with minimal versions
+        if: ${{ !cancelled() && steps.minimal.outcome == 'success' }}
+        run: cargo test --workspace --locked
+
+      # The release-plz dry run. Breaking changes are checked on the release
+      # pull request, not on each pull request: release-plz runs
+      # cargo-semver-checks there (`semver_check = true` in release-plz.toml).
+      # osdlc/osdlc's per-PR semver-version job did not move here.
+      #
+      # Runs release-plz as the release workflow does, but without publishing,
+      # tagging or pushing, so a bad release-plz.toml fails here and not after
+      # the merge. `release --dry-run` checks the config against each manifest
+      # and packages each crate whose version is not on crates.io yet.
+      # `update` runs in the throwaway checkout and its edits are discarded with
+      # it. The release-plz version is the one in release-plz.yml.
+      #
+      # The dry run publishes nothing, so a crate that needs the new version of
+      # another crate in the same run would not find it on crates.io. The real
+      # release publishes that crate first. So the dry run gets a cargo
+      # `[patch.crates-io]` that points each unpublished crate, and each
+      # workspace crate it reaches by path, at its local directory; see
+      # scripts/crates-io-unpublished-patch.ts.
+      #
+      # On a pull request it runs only when a release file changed (the
+      # `release` output of rust-changes). A push to main that touches Rust
+      # always runs it.
+      - name: Restore the lockfile for release-plz
+        if: steps.changes.outputs.release == 'true'
+        run: git checkout -- Cargo.lock
 
       - name: Read the release-plz version
+        if: steps.changes.outputs.release == 'true'
         id: version
+        working-directory: .
         run: |
           set -euo pipefail
           v="$(sed -n 's/^  RELEASE_PLZ_VERSION: \(.*\)$/\1/p' .github/workflows/release-plz.yml)"
@@ -314,15 +280,20 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.changes.outputs.release == 'true'
         with:
           node-version: '24'
 
       - name: Test the patch script
+        if: steps.changes.outputs.release == 'true'
+        working-directory: .
         run: node --test scripts/crates-io-unpublished-patch.test.ts
 
       # Into the user cargo config, so no file in the repository changes.
       # The original, if any, is kept and restored after the dry run.
       - name: Point unpublished crates at their local directories
+        if: steps.changes.outputs.release == 'true'
+        working-directory: .
         run: |
           set -euo pipefail
           cfg="${CARGO_HOME:-$HOME/.cargo}/config.toml"
@@ -333,6 +304,7 @@ jobs:
       # Same action pin and version as release-plz.yml. It installs the
       # release-plz binary, which the `release-plz update` step reuses.
       - uses: release-plz/action@8921286633dfa0c4020f7f30bd1c14fe19cbb10e # v0.5.142
+        if: steps.changes.outputs.release == 'true'
         with:
           command: release
           manifest_path: packages/rust/Cargo.toml
@@ -343,6 +315,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Remove the patch
+        if: steps.changes.outputs.release == 'true'
+        working-directory: .
         run: |
           set -euo pipefail
           cfg="${CARGO_HOME:-$HOME/.cargo}/config.toml"
@@ -361,9 +335,11 @@ jobs:
       # On a pull request only. On a push to main the tags must be real, so a
       # missing one fails the job instead.
       - name: Tag the imported releases when their tags are missing
+        if: steps.changes.outputs.release == 'true'
         env:
           # The import of osdlc/osdlc b582e6ad7a, which released both versions.
           IMPORTED: 4d758afdd23bb939d03f33799403b37ff4cde53d
+        working-directory: .
         run: |
           set -euo pipefail
           for tag in skillwright/v0.3.8 tradecraft-core/v0.40.1; do
@@ -388,30 +364,38 @@ jobs:
       # above still checks the release pull request.
       - name: release-plz update
         if: >-
+          steps.changes.outputs.release == 'true' &&
           !(github.event_name == 'pull_request' &&
             startsWith(github.head_ref, 'release-plz-') &&
             github.event.pull_request.user.type == 'Bot' &&
             github.event.pull_request.head.repo.full_name == github.repository)
+        working-directory: .
         run: release-plz update --config packages/rust/release-plz.toml --manifest-path packages/rust/Cargo.toml
 
-  rust:
-    needs: [changes, lint, rust-test, msrv, minimal-versions, typegen, release-plz]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: .
+  # Per OS, because code behind `cfg(unix)` or `cfg(target_os)` is only linted
+  # and tested on that OS. Not Windows, on purpose: skillwright and
+  # tradecraft-core do not support it yet (their READMEs say so).
+  #
+  # It needs `rust` only for its `rust` output, so that no macOS runner starts
+  # when no Rust path changed. It runs even when `rust` failed.
+  rust-macos:
+    needs: rust
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.rust.outputs.rust == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
     steps:
-      - name: Every Rust job passed or was skipped
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          set -euo pipefail
-          echo "results: $RESULTS"
-          for r in $RESULTS; do
-            case "$r" in
-              success|skipped) ;;
-              *) echo "::error::a Rust job ended with: $r"; exit 1 ;;
-            esac
-          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      - uses: ./.github/actions/rust-build-cache
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
