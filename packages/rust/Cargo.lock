@@ -340,9 +340,9 @@ dependencies = [
 
 [[package]]
 name = "frontmatter-lossless"
-version = "1.1.5"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70c209eb0aca03dfcdd9cbacee489e0912e2341e253de5500847032b0d8e02ce"
+checksum = "51a480b9fa7e918c7c9c8cb4b4e63b64e2185a0113a5e76dd18e55811ac212fb"
 
 [[package]]
 name = "futures-core"
@@ -606,9 +606,9 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "markdown-contract"
-version = "0.10.3"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1944ecdb540e5ca9ffe01cf96638ff2fe8660c509f7338e48782d09688b0919d"
+checksum = "c3c977a995216bd3ba74fe1a20e9ed9b057574bc2f706975498525baccbfddf7"
 dependencies = [
  "comrak",
  "globset",
@@ -622,9 +622,9 @@ dependencies = [
 
 [[package]]
 name = "markdown-link"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "652f143195c98cec8b49f2efffb2cf8d103bc759455fbc6dd13d48a316615067"
+checksum = "a0d26d8bd3e4938e0b140d83ca2c1541f1501dead1ab6dd93d031643aba6b59a"
 dependencies = [
  "slug-collate",
  "yaml-splice",
@@ -1413,9 +1413,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "yaml-splice"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "699cfd9b0d91698f1a789d5d6d141533a89a3ec92c9b4ba1bb706bf88e642783"
+checksum = "001249a5a10d2c1eca7f382677297dc484223ab7e5794075d8beeb6f1fa18f30"
 dependencies = [
  "saphyr-parser",
  "serde_json",
