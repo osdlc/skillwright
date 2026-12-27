@@ -626,6 +626,22 @@ fn a_skill_s_codex_metadata_goes_to_its_own_file() {
     }
 }
 
+/// A prompt of several lines keeps each line, however long.
+#[test]
+fn a_long_codex_prompt_is_written_as_it_is() {
+    let long = "word ".repeat(40);
+    let vfs = vault(&[(
+        SKILL,
+        &format!("codex:\n  interface:\n    default_prompt: |\n      {long}end.\n      Stop."),
+    )]);
+    build(&vfs);
+    let sidecar = yaml(&read(&vfs, OPENAI_YAML).unwrap());
+    assert_eq!(
+        str_at(&sidecar, "/interface/default_prompt"),
+        format!("{long}end.\nStop.\n")
+    );
+}
+
 /// Section 7 rule 4: a plugin's or marketplace's `interface` and `policy` are
 /// its manifests' own, so a skill below gets no `agents/openai.yaml` of them.
 #[test]

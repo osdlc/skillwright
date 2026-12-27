@@ -670,6 +670,20 @@ fn a_link_to_another_skill_is_a_file_link_with_a_warning() {
     assert!(warning.detail.contains("[[setup]]"), "{warning:?}");
 }
 
+/// An embed drops the note's frontmatter, so it need only be YAML: a
+/// template's `{{title}}` is, and an open list is not.
+#[test]
+fn an_embed_reads_no_more_of_the_frontmatter_than_that_it_is_yaml() {
+    for (front, builds) in [("title: {{title}}", true), ("title: [a", false)] {
+        let note = format!("---\n{front}\n---\nInside.\n");
+        let vfs = vault(&[
+            (AUTHOR, &skill("![[page]]")),
+            ("skills/author/references/page.md", &note),
+        ]);
+        assert_eq!(build(&vfs).is_ok(), builds, "{front}");
+    }
+}
+
 /// A `)` in the path would end the link, so parentheses that do not balance
 /// are encoded.
 #[test]

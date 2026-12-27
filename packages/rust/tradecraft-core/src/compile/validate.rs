@@ -122,7 +122,7 @@ fn unescape(text: &str) -> Cow<'_, str> {
 /// its strings would ship unresolved. Every string key and value is read for
 /// a live `[[link]]` or `![[embed]]`. YAML structure such as `tags: [[a]]` is
 /// a nested list, not a link, and a `[[` in a string that is not a link is
-/// text. Frontmatter that does not parse is not this pass's to check.
+/// text. Frontmatter that is not YAML is not this pass's to check.
 fn validate_frontmatter_links(
     yaml: &str,
     output_path: &str,
@@ -145,8 +145,18 @@ fn validate_frontmatter_links(
     if !yaml.contains("[[") {
         return Ok(());
     }
-    let Ok(value) = crate::yaml::parse(yaml) else {
-        return Ok(());
+    let value = match crate::yaml::parse(yaml) {
+        Ok(value) => value,
+        Err(err) if err.malformed => return Ok(()),
+        Err(err) => {
+            return Err(CoreError::refused(
+                refusal::UNRESOLVED_SYNTAX,
+                format!(
+                    "compiled skill {skill_name} has a `[[` in the frontmatter of {output_path}, \
+                     which cannot be checked for links: {err}"
+                ),
+            ));
+        }
     };
     match first_link(&value) {
         None => Ok(()),

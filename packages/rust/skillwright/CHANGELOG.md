@@ -9,7 +9,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Notes and `skillwright.md` are read by the YAML reader `bump` edits with. An ordinary note reads as before. An unquoted number that cannot be carried exactly, such as `12e4567`, is refused with a message that says to quote it, and an unquoted `010` is the number 10. The tradecraft-core changelog lists every difference.
+- Notes and `skillwright.md` are read by the YAML reader `bump` edits with. An ordinary note reads as before. An unquoted number that would ship as another value, such as `12e4567` or `0123`, is refused with a message that says to quote it. The tradecraft-core changelog lists every difference.
 
 ### Fixed
 

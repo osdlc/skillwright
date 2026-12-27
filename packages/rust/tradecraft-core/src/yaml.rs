@@ -4,16 +4,50 @@
 //! `yaml-splice` parses the text, as it does for `bump`'s edits and, through
 //! its TypeScript twin, for an editor, so they all read a note alike.
 
+use std::fmt;
+
 use serde_json::{Number, Value};
+use yaml_splice::parse::ParseError;
+
+/// Why a YAML text could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct YamlError {
+    /// Whether the text is not well-formed YAML. False for YAML that is well
+    /// formed and that this reader cannot hold: a list or a mapping as a key,
+    /// two keys that read as one text, or a number JSON cannot carry.
+    pub malformed: bool,
+    detail: String,
+}
+
+impl YamlError {
+    fn unheld(detail: String) -> Self {
+        Self {
+            malformed: false,
+            detail,
+        }
+    }
+}
+
+impl fmt::Display for YamlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
 
 /// Reads `text`, one YAML document, as JSON. An empty document is `null`.
 ///
 /// # Errors
 ///
-/// What [`parse`] refuses, and a number JSON cannot carry, which would
-/// otherwise ship as another value.
-pub(crate) fn read(text: &str) -> Result<Value, String> {
-    to_json(&parse(text)?)
+/// What [`parse`] refuses, and a number that would ship as another value: one
+/// JSON cannot carry, or one written with leading zeros.
+pub(crate) fn read(text: &str) -> Result<Value, YamlError> {
+    let value = to_json(&parse(text)?).map_err(YamlError::unheld)?;
+    match zero_padded(text).find(|(_, number)| holds_number(&value, *number)) {
+        None => Ok(value),
+        Some((written, _)) => Err(YamlError::unheld(format!(
+            "the number {written} loses its leading zeros; quote it to keep it as text"
+        ))),
+    }
 }
 
 /// Parses `text`, one YAML document, for a caller that checks the YAML and
@@ -21,14 +55,46 @@ pub(crate) fn read(text: &str) -> Result<Value, String> {
 ///
 /// # Errors
 ///
-/// Says what is wrong when `text` is not well-formed YAML, has a key that
-/// repeats or is a list or mapping, or holds a second document.
-pub(crate) fn parse(text: &str) -> Result<yaml_splice::Value, String> {
-    let value = yaml_splice::parse::parse(text).map_err(|err| err.to_string())?;
+/// [`YamlError::malformed`] when `text` is not well-formed YAML, repeats a key
+/// or holds a second document. Otherwise, a mapping with a key this reader
+/// cannot hold.
+pub(crate) fn parse(text: &str) -> Result<yaml_splice::Value, YamlError> {
+    let value = yaml_splice::parse::parse(text).map_err(|err| YamlError {
+        malformed: !matches!(
+            err,
+            ParseError::CollectionKey(_) | ParseError::KeyCollision(_)
+        ),
+        detail: err.to_string(),
+    })?;
     if has_second_document(text) {
-        return Err("it holds more than one YAML document".to_owned());
+        return Err(YamlError {
+            malformed: true,
+            detail: "it holds more than one YAML document".to_owned(),
+        });
     }
     Ok(value)
+}
+
+/// Each number in `text` that has a leading zero to lose, such as `0123`, with
+/// its value. It is found by its text alone, so it may sit in a string or a
+/// comment: [`holds_number`] says whether the document has that number.
+fn zero_padded(text: &str) -> impl Iterator<Item = (&str, f64)> {
+    text.split(|c: char| c.is_whitespace() || "[]{},".contains(c))
+        .filter(|word| {
+            let digits = word.trim_start_matches(['+', '-']).as_bytes();
+            digits.len() > 1 && digits[0] == b'0' && digits[1].is_ascii_digit()
+        })
+        .filter_map(|word| Some((word, word.parse().ok()?)))
+}
+
+/// Whether a number equal to `number` is anywhere in `value`.
+fn holds_number(value: &Value, number: f64) -> bool {
+    match value {
+        Value::Number(held) => held.as_f64() == Some(number),
+        Value::Array(items) => items.iter().any(|item| holds_number(item, number)),
+        Value::Object(map) => map.values().any(|item| holds_number(item, number)),
+        _ => false,
+    }
 }
 
 /// Whether a `---` or `...` line of `text` has content both before and after
@@ -104,9 +170,34 @@ mod tests {
             "[a]: 1",
             "a: .nan",
             "commit: 12e4567",
+            "commit: 0123456",
+            "a: [x, -007]",
+            "a: 01.5",
             "a: 99999999999999999999999",
         ] {
             assert!(read(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_leading_zero_in_text_is_no_number() {
+        for text in ["a: '010'\nb: 9", "a: 7\nb: agent 008", "a: 0\nb: 0.5"] {
+            assert!(read(text).is_ok(), "{text}");
+        }
+    }
+
+    /// A template's `{{title}}` is a mapping with a mapping for a key: YAML,
+    /// though nothing this reader can hold.
+    #[test]
+    fn only_text_that_is_not_yaml_is_malformed() {
+        for (text, malformed) in [
+            ("title: {{title}}", false),
+            ("1: a\n'1': b", false),
+            ("a: [b", true),
+            ("a: 1\na: 2", true),
+            ("a: 1\n---\nb: 2", true),
+        ] {
+            assert_eq!(parse(text).unwrap_err().malformed, malformed, "{text}");
         }
     }
 

@@ -369,7 +369,8 @@ impl<'a> Renderer<'a> {
             split.yaml.and_then(|yaml| {
                 crate::yaml::parse(yaml)
                     .err()
-                    .map(|err| format!("it cannot be read as YAML: {err}"))
+                    .filter(|err| err.malformed)
+                    .map(|err| format!("it is not YAML: {err}"))
             })
         };
         match problem {

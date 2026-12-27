@@ -155,10 +155,10 @@ fn frontmatter_map(text: &str) -> Result<Map<String, Value>, SettingsError> {
     let doc: Value = if frontmatter.trim().is_empty() {
         Value::Null
     } else {
-        crate::yaml::read(frontmatter).map_err(|detail| SettingsError {
+        crate::yaml::read(frontmatter).map_err(|err| SettingsError {
             key: ROOT_FILE.to_owned(),
             what: "valid YAML frontmatter",
-            detail,
+            detail: err.to_string(),
         })?
     };
     match doc {
