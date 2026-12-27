@@ -76,6 +76,24 @@ pub fn files_under(vfs: &dyn Vfs, dir: &Path) -> Vec<String> {
     out
 }
 
+/// A vault with marketplace `acme` and plugin `tools`, plus `files` under the
+/// plugin folder.
+pub fn tools_vault(files: &[(&str, &str)]) -> MemVfs {
+    let plugin = "marketplaces/acme/plugins/tools";
+    let vfs = MemVfs::new();
+    put(&vfs, "skillwright.md", "---\n---\n");
+    put(&vfs, "marketplaces/acme/acme.md", "---\n---\n");
+    put(
+        &vfs,
+        &format!("{plugin}/tools.md"),
+        "---\nversion: 1.0.0\n---\n",
+    );
+    for (path, text) in files {
+        put(&vfs, &format!("{plugin}/{path}"), text);
+    }
+    vfs
+}
+
 /// A skill note with `body`.
 pub fn skill(body: &str) -> String {
     format!("---\ndescription: Use it.\n---\n\n{body}\n")

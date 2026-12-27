@@ -6,21 +6,11 @@ mod common;
 
 use std::path::Path;
 
-use common::yaml;
+use common::{export, yaml};
 use serde_json::Value;
 use tradecraft_core::{
     BuildScope, DiscoveryWarning, Harness, MemVfs, VaultRequest, Vfs, load_vault,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const ROOT: &str = "skillwright.md";
 const MARKET: &str = "marketplaces/acme/acme.md";
