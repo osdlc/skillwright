@@ -19,10 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::frontmatter::EntityKind;
 use crate::harness::Harness;
-use crate::keys::{KEYS, Shape};
+use crate::keys::{KEYS, KeyPlace, PACKS_FIX, Shape, removed_key};
 use crate::note::split_frontmatter;
 use crate::text::list;
 
@@ -36,7 +37,7 @@ pub const ROOT_FILE: &str = "skillwright.md";
 pub struct SharedDefaults {
     /// `author`: a name or `{name, email, url}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author: Option<serde_json::Value>,
+    pub author: Option<Value>,
     /// `license`, an SPDX expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
@@ -49,7 +50,7 @@ pub struct SharedDefaults {
     /// The harness blocks (`claude:`, `codex:`, `cursor:`, `pi:`), keyed by
     /// harness. Inherited key by key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub blocks: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+    pub blocks: BTreeMap<String, Map<String, Value>>,
 }
 
 /// The `build:` block: how skillwright runs, never what lands in a manifest.
@@ -127,30 +128,6 @@ pub fn shared_default_keys() -> impl Iterator<Item = &'static str> {
 /// The keys of the `build:` block.
 pub const BUILD_KEYS: &[&str] = &["harnesses", "bump"];
 
-/// The removed `build:` keys: refused, naming the key, rather than warned
-/// about.
-pub const REFUSED_BUILD_KEYS: &[&str] = &[
-    "destinations",
-    "scan_locations",
-    "out",
-    "patterns",
-    "exclude",
-    "namespace",
-    "assets",
-    "launcher_path",
-    "hooks",
-];
-
-/// The v1 top-level keys the root file refuses, besides the key table's rows
-/// that are not inherited.
-pub const V1_ROOT_KEYS: &[&str] = &["workspace"];
-
-/// A YAML value read as `T` through its JSON equivalent, so free-shaped
-/// fields come out as the JSON a manifest carries.
-fn from_yaml<T: DeserializeOwned>(value: &serde_yaml::Value) -> Result<T, serde_json::Error> {
-    serde_json::to_value(value).and_then(serde_json::from_value)
-}
-
 /// A new root file, the one `skillwright init` writes: no keys, so every
 /// default holds.
 #[must_use]
@@ -165,8 +142,8 @@ fn unterminated(frontmatter: &str, body: &str) -> bool {
     frontmatter.is_empty() && first.is_some_and(|line| line.trim_end() == "---")
 }
 
-/// A root file's frontmatter as a YAML mapping. No frontmatter is an empty one.
-fn frontmatter_map(text: &str) -> Result<serde_yaml::Mapping, SettingsError> {
+/// A root file's frontmatter as a mapping. No frontmatter is an empty one.
+fn frontmatter_map(text: &str) -> Result<Map<String, Value>, SettingsError> {
     let (frontmatter, body) = split_frontmatter(text);
     if unterminated(frontmatter, body) {
         return Err(SettingsError {
@@ -175,18 +152,18 @@ fn frontmatter_map(text: &str) -> Result<serde_yaml::Mapping, SettingsError> {
             detail: "it opens with `---` and never closes".to_owned(),
         });
     }
-    let doc: serde_yaml::Value = if frontmatter.trim().is_empty() {
-        serde_yaml::Value::Null
+    let doc: Value = if frontmatter.trim().is_empty() {
+        Value::Null
     } else {
-        serde_yaml::from_str(frontmatter).map_err(|err| SettingsError {
+        crate::yaml::read(frontmatter).map_err(|detail| SettingsError {
             key: ROOT_FILE.to_owned(),
             what: "valid YAML frontmatter",
-            detail: err.to_string(),
+            detail,
         })?
     };
     match doc {
-        serde_yaml::Value::Null => Ok(serde_yaml::Mapping::new()),
-        serde_yaml::Value::Mapping(map) => Ok(map),
+        Value::Null => Ok(Map::new()),
+        Value::Object(map) => Ok(map),
         _ => Err(SettingsError {
             key: ROOT_FILE.to_owned(),
             what: "a frontmatter mapping",
@@ -229,22 +206,17 @@ pub fn parse_root_file(text: &str) -> Result<RootFile, SettingsError> {
         return Err(SettingsError {
             key: removed.join("`, `"),
             what: "a key skillwright reads",
-            detail: PACKS_REFUSAL.to_owned(),
+            detail: PACKS_FIX.to_owned(),
         });
     }
     let mut root = RootFile::default();
-    let mut defaults = serde_yaml::Mapping::new();
+    let mut defaults = Map::new();
     for (key, value) in map {
-        let Some(key) = key.as_str().map(str::to_owned) else {
-            root.warnings
-                .push("a frontmatter key that is not a string is ignored".to_owned());
-            continue;
-        };
         match key.as_str() {
             "build" => root.build = build(&value, &mut root.warnings)?,
             shared if shared_default_keys().any(|key| key == shared) => {
                 check_shape(shared, &value)?;
-                defaults.insert(serde_yaml::Value::String(key), value);
+                defaults.insert(key, value);
             }
             harness if Harness::from_name(harness).is_some() => {
                 harness_block(key, &value, &mut root)?
@@ -257,7 +229,7 @@ pub fn parse_root_file(text: &str) -> Result<RootFile, SettingsError> {
     let blocks = std::mem::take(&mut root.defaults.blocks);
     root.defaults = field(
         "shared defaults",
-        &serde_yaml::Value::Mapping(defaults),
+        &Value::Object(defaults),
         "the shared defaults",
     )?;
     root.defaults.blocks = blocks;
@@ -277,18 +249,13 @@ pub fn parse_root_file(text: &str) -> Result<RootFile, SettingsError> {
 
 /// A root file's harness block `key` into `root`'s defaults, its unknown keys
 /// warned about and dropped.
-fn harness_block(
-    key: String,
-    value: &serde_yaml::Value,
-    root: &mut RootFile,
-) -> Result<(), SettingsError> {
-    let block: Option<serde_json::Map<String, serde_json::Value>> =
+fn harness_block(key: String, value: &Value, root: &mut RootFile) -> Result<(), SettingsError> {
+    let block: Option<Map<String, Value>> =
         field(&key, value, "a mapping of that harness's own keys")?;
     let Some(block) = block else {
         return Ok(());
     };
-    let known =
-        serde_json::Map::from_iter([(key.clone(), serde_json::Value::Object(block.clone()))]);
+    let known = Map::from_iter([(key.clone(), Value::Object(block.clone()))]);
     let unknown = crate::discover::unknown_container_block_keys(&known, EntityKind::Marketplace);
     for unknown in &unknown {
         root.warnings.push(format!(
@@ -317,11 +284,8 @@ fn check_harness_names(key: &str, names: Option<&[String]>) -> Result<(), Settin
 /// Why the root file refuses the top-level `key`, or `None` when it reads or
 /// warns about it (spec section 2 rules 3 and 4).
 fn root_key_refusal(key: &str) -> Option<String> {
-    if key == TARGETS_KEY {
-        return Some(format!("it is a removed key; {TARGETS_REFUSAL}"));
-    }
-    if V1_ROOT_KEYS.contains(&key) {
-        return Some("it is a removed key; delete it".to_owned());
+    if let Some(removed) = removed_key(KeyPlace::RootFile, key) {
+        return Some(format!("it is a removed key; {}", removed.fix));
     }
     let rows: Vec<_> = KEYS.iter().filter(|spec| spec.key == key).collect();
     if rows.is_empty() || rows.iter().any(|spec| spec.inherits) {
@@ -354,10 +318,9 @@ fn root_key_refusal(key: &str) -> Option<String> {
 
 /// The top-level keys of a root file's mapping it refuses, each with why, in
 /// file order.
-fn refused_in_root(map: &serde_yaml::Mapping) -> Vec<(String, String)> {
+fn refused_in_root(map: &Map<String, Value>) -> Vec<(String, String)> {
     map.keys()
-        .filter_map(serde_yaml::Value::as_str)
-        .filter_map(|key| root_key_refusal(key).map(|why| (key.to_owned(), why)))
+        .filter_map(|key| root_key_refusal(key).map(|why| (key.clone(), why)))
         .collect()
 }
 
@@ -372,49 +335,29 @@ pub(crate) fn refused_root_file_keys(text: &str) -> (Vec<(String, String)>, Vec<
     };
     let mut removed = map
         .get("build")
-        .and_then(serde_yaml::Value::as_mapping)
+        .and_then(Value::as_object)
         .map(refused_in)
         .unwrap_or_default();
     removed.extend(crate::keys::refused_block_keys(&harness_blocks_in(&map)));
     (refused_in_root(&map), removed)
 }
 
-/// The removed `targets` key, refused in the root file and on every note.
-pub(crate) const TARGETS_KEY: &str = "targets";
-
-/// What a refusal of `targets` says.
-pub(crate) const TARGETS_REFUSAL: &str = "the harnesses built are picked per run, with \
-    `build.harnesses` in skillwright.md or `--harness`; delete it";
-
-/// What a refusal of `packs` in a harness block says.
-pub(crate) const PACKS_REFUSAL: &str = "each harness's packs folder is fixed; delete it";
-
-/// A root file's harness blocks as JSON, for the block checks notes share
-/// ([`crate::keys::named_blocks`], [`crate::keys::refused_block_keys`]). A
-/// block with no JSON form is left out; [`field`] refuses it.
-fn harness_blocks_in(map: &serde_yaml::Mapping) -> serde_json::Map<String, serde_json::Value> {
-    Harness::ALL
-        .iter()
-        .filter_map(|harness| {
-            let block = serde_json::to_value(map.get(harness.as_str())?).ok()?;
-            Some((harness.to_string(), block))
-        })
+/// A root file's harness blocks, for the block checks notes share
+/// ([`crate::keys::named_blocks`], [`crate::keys::refused_block_keys`]).
+fn harness_blocks_in(map: &Map<String, Value>) -> Map<String, Value> {
+    map.iter()
+        .filter(|(key, _)| Harness::from_name(key).is_some())
+        .map(|(key, block)| (key.clone(), block.clone()))
         .collect()
 }
 
 /// Refuses a shared default whose value is not the shape the key table gives
-/// it, or that has no JSON form to check, such as a mapping with a list for a
-/// key. A key set to nothing is unset, as [`field`] reads it.
-fn check_shape(key: &str, value: &serde_yaml::Value) -> Result<(), SettingsError> {
+/// it. A key set to nothing is unset, as [`field`] reads it.
+fn check_shape(key: &str, value: &Value) -> Result<(), SettingsError> {
     if value.is_null() {
         return Ok(());
     }
-    let json = serde_json::to_value(value).map_err(|err| SettingsError {
-        key: key.to_owned(),
-        what: "a value with a JSON form",
-        detail: err.to_string(),
-    })?;
-    crate::keys::check_shape(EntityKind::Marketplace, key, &json).map_err(|refusal| SettingsError {
+    crate::keys::check_shape(EntityKind::Marketplace, key, value).map_err(|refusal| SettingsError {
         key: key.to_owned(),
         what: refusal.what,
         detail: settings_detail(&refusal.detail),
@@ -436,13 +379,13 @@ fn settings_detail(detail: &str) -> String {
 /// so a bare `key:` means unset.
 fn field<T: DeserializeOwned + Default>(
     key: &str,
-    value: &serde_yaml::Value,
+    value: &Value,
     what: &'static str,
 ) -> Result<T, SettingsError> {
     if value.is_null() {
         return Ok(T::default());
     }
-    from_yaml(value).map_err(|err| SettingsError {
+    serde_json::from_value(value.clone()).map_err(|err| SettingsError {
         key: key.to_owned(),
         what,
         detail: err.to_string(),
@@ -450,10 +393,7 @@ fn field<T: DeserializeOwned + Default>(
 }
 
 /// The `build:` block, with unknown keys warned about and dropped.
-fn build(
-    value: &serde_yaml::Value,
-    warnings: &mut Vec<String>,
-) -> Result<BuildSettings, SettingsError> {
+fn build(value: &Value, warnings: &mut Vec<String>) -> Result<BuildSettings, SettingsError> {
     let Some(map) = build_map(value)? else {
         return Ok(BuildSettings::default());
     };
@@ -465,44 +405,40 @@ fn build(
             detail: "delete it".to_owned(),
         });
     }
-    let mut kept = serde_yaml::Mapping::new();
+    let mut kept = Map::new();
     for (key, value) in map {
-        match key.as_str() {
-            Some(name) if BUILD_KEYS.contains(&name) => {
-                if name == "bump" {
-                    warn_bump_keys(value, warnings);
-                }
-                kept.insert(key.clone(), value.clone());
-            }
-            Some(name) => warnings.push(format!(
-                "`build.{name}` is not a key skillwright reads; it is ignored"
-            )),
-            None => warnings.push("a `build:` key that is not a string is ignored".to_owned()),
+        if !BUILD_KEYS.contains(&key.as_str()) {
+            warnings.push(format!(
+                "`build.{key}` is not a key skillwright reads; it is ignored"
+            ));
+            continue;
         }
+        if key == "bump" {
+            warn_bump_keys(value, warnings);
+        }
+        kept.insert(key.clone(), value.clone());
     }
     // Key by key first, so a wrong value is named by its own key.
     for (key, value) in &kept {
-        let one: serde_yaml::Mapping = [(key.clone(), value.clone())].into_iter().collect();
-        let name = format!("build.{}", key.as_str().unwrap_or_default());
-        field::<BuildSettings>(&name, &serde_yaml::Value::Mapping(one), "valid")?;
+        let one = Map::from_iter([(key.clone(), value.clone())]);
+        field::<BuildSettings>(&format!("build.{key}"), &Value::Object(one), "valid")?;
     }
-    field("build", &serde_yaml::Value::Mapping(kept), "a build block")
+    field("build", &Value::Object(kept), "a build block")
 }
 
 /// The refused keys of a `build:` mapping, as `build.<key>`, in file order.
-fn refused_in(map: &serde_yaml::Mapping) -> Vec<String> {
+fn refused_in(map: &Map<String, Value>) -> Vec<String> {
     map.keys()
-        .filter_map(serde_yaml::Value::as_str)
-        .filter(|name| REFUSED_BUILD_KEYS.contains(name))
+        .filter(|name| removed_key(KeyPlace::Build, name).is_some())
         .map(|name| format!("build.{name}"))
         .collect()
 }
 
 /// The `build:` block's keys, `None` when it is unset.
-fn build_map(value: &serde_yaml::Value) -> Result<Option<&serde_yaml::Mapping>, SettingsError> {
+fn build_map(value: &Value) -> Result<Option<&Map<String, Value>>, SettingsError> {
     match value {
-        serde_yaml::Value::Null => Ok(None),
-        serde_yaml::Value::Mapping(map) => Ok(Some(map)),
+        Value::Null => Ok(None),
+        Value::Object(map) => Ok(Some(map)),
         _ => Err(SettingsError {
             key: "build".to_owned(),
             what: "a mapping",
@@ -513,9 +449,8 @@ fn build_map(value: &serde_yaml::Value) -> Result<Option<&serde_yaml::Mapping>, 
 
 /// Warn about each unknown key under `build.bump`, which its struct ignores
 /// when it is read.
-fn warn_bump_keys(value: &serde_yaml::Value, warnings: &mut Vec<String>) {
-    let keys = value.as_mapping().into_iter().flat_map(|map| map.keys());
-    for key in keys.filter_map(serde_yaml::Value::as_str) {
+fn warn_bump_keys(value: &Value, warnings: &mut Vec<String>) {
+    for key in value.as_object().into_iter().flat_map(Map::keys) {
         if key != "patch" {
             warnings.push(format!(
                 "`build.bump.{key}` is not a key skillwright reads; it is ignored"
@@ -552,12 +487,12 @@ mod tests {
         }
     }
 
-    /// A value with no JSON form, such as a mapping with a list for a key,
-    /// cannot be checked, so it is refused rather than passed.
+    /// A mapping with a list for a key has no JSON form, so the file is
+    /// refused rather than read without it.
     #[test]
     fn a_value_with_no_json_form_is_refused() {
         let err = parse_root_file("---\nauthor: {[a]: b}\n---\n").unwrap_err();
-        assert_eq!(err.key, "author", "{err}");
+        assert_eq!(err.key, ROOT_FILE, "{err}");
     }
 
     #[test]
@@ -569,7 +504,7 @@ mod tests {
             license: Some("MIT".to_owned()),
             repository: Some("https://x".to_owned()),
             homepage: Some("https://x".to_owned()),
-            blocks: BTreeMap::from([("claude".to_owned(), serde_json::Map::new())]),
+            blocks: BTreeMap::from([("claude".to_owned(), Map::new())]),
         };
         let fields = set_keys(&every);
         let mut expected: BTreeSet<&str> = keys.into_iter().collect();
@@ -600,9 +535,8 @@ mod tests {
         for (key, value) in cases {
             let line = format!("{key}: {value}");
             let root = parse_root_file(&format!("---\n{line}\n---\n"));
-            let yaml: serde_yaml::Value = serde_yaml::from_str(&line).unwrap();
-            let mut fields = match serde_json::to_value(yaml).unwrap() {
-                serde_json::Value::Object(map) => map,
+            let mut fields = match crate::yaml::read(&line).unwrap() {
+                Value::Object(map) => map,
                 other => panic!("{other}"),
             };
             let note = VaultFrontmatter::take_from(
@@ -838,11 +772,9 @@ mod tests {
          pi:\n  keywords: [ws]\n";
 
     /// The keys `value` sets to something other than `null`.
-    fn set_keys(value: &impl Serialize) -> serde_json::Map<String, serde_json::Value> {
+    fn set_keys(value: &impl Serialize) -> Map<String, Value> {
         match serde_json::to_value(value).unwrap() {
-            serde_json::Value::Object(map) => {
-                map.into_iter().filter(|(_, v)| !v.is_null()).collect()
-            }
+            Value::Object(map) => map.into_iter().filter(|(_, v)| !v.is_null()).collect(),
             other => panic!("not a mapping: {other}"),
         }
     }

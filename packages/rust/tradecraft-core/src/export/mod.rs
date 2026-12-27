@@ -1597,7 +1597,7 @@ mod tests {
             .and_then(|rest| rest.split_once("\n---\n"))
             .map(|(fm, _)| fm)
             .unwrap();
-        let parsed: serde_yaml::Mapping = serde_yaml::from_str(frontmatter).unwrap();
+        let parsed = crate::yaml::read(frontmatter).unwrap();
         assert_eq!(
             parsed.get("description").and_then(|v| v.as_str()),
             Some(description)

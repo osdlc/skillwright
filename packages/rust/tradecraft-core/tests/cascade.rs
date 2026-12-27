@@ -2,8 +2,11 @@
 //! versions (spec section 7 and section 8 rules 1-4), at the core's public
 //! API.
 
+mod common;
+
 use std::path::Path;
 
+use common::yaml;
 use serde_json::Value;
 use tradecraft_core::{
     BuildScope, DiscoveryWarning, Harness, MemVfs, VaultRequest, Vfs, load_vault,
@@ -120,7 +123,7 @@ fn skill_front(vfs: &MemVfs, harness: &str) -> Value {
         .and_then(|rest| rest.split_once("\n---\n"))
         .map(|(front, _)| front)
         .unwrap();
-    serde_yaml::from_str(front).unwrap()
+    yaml(front)
 }
 
 /// One inherited key: the levels that accept it, the line that sets it to the
@@ -539,13 +542,12 @@ fn a_plugin_s_block_keys_reach_its_commands() {
         .unwrap();
     build(&vfs);
     let text = read(&vfs, ".claude-plugin/packs/tools/commands/deploy.md").unwrap();
-    let front: Value = serde_yaml::from_str(
+    let front = yaml(
         text.strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
             .unwrap()
             .0,
-    )
-    .unwrap();
+    );
     assert_eq!(str_at(&front, "/model"), "m1", "{text}");
     assert_eq!(str_at(&front, "/context"), "fork", "{text}");
     assert!(front.get("author").is_none(), "{text}");
@@ -609,7 +611,7 @@ fn a_skill_s_codex_metadata_goes_to_its_own_file() {
     )]);
     let warnings = build(&vfs);
     assert!(warnings.is_empty(), "{warnings:?}");
-    let sidecar: Value = serde_yaml::from_str(&read(&vfs, OPENAI_YAML).unwrap()).unwrap();
+    let sidecar: Value = yaml(&read(&vfs, OPENAI_YAML).unwrap());
     assert_eq!(
         sidecar,
         serde_json::json!({

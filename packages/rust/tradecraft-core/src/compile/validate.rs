@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use yaml_splice::Value;
+
 use super::render::Renderer;
 use super::scan::scan_wiki;
 use super::{MARK_CLOSE, MARK_OPEN};
@@ -126,24 +128,24 @@ fn validate_frontmatter_links(
     output_path: &str,
     skill_name: &str,
 ) -> Result<(), CoreError> {
-    fn first_link(value: &serde_yaml::Value) -> Option<&str> {
+    fn link_in(text: &str) -> Option<&str> {
+        let (links, _) = scan_wiki(text, false);
+        links.first().map(|token| &text[token.start..token.end])
+    }
+    fn first_link(value: &Value) -> Option<&str> {
         match value {
-            serde_yaml::Value::String(text) => scan_wiki(text, false)
-                .0
-                .first()
-                .map(|token| &text[token.start..token.end]),
-            serde_yaml::Value::Sequence(items) => items.iter().find_map(first_link),
-            serde_yaml::Value::Mapping(map) => map
+            Value::Str(text) => link_in(text),
+            Value::Seq(items) => items.iter().find_map(first_link),
+            Value::Map(map) => map
                 .iter()
-                .find_map(|(key, value)| first_link(key).or_else(|| first_link(value))),
-            serde_yaml::Value::Tagged(tagged) => first_link(&tagged.value),
+                .find_map(|(key, value)| link_in(key).or_else(|| first_link(value))),
             _ => None,
         }
     }
     if !yaml.contains("[[") {
         return Ok(());
     }
-    let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(yaml) else {
+    let Ok(value) = crate::yaml::parse(yaml) else {
         return Ok(());
     };
     match first_link(&value) {

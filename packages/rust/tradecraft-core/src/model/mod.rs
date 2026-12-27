@@ -292,15 +292,8 @@ pub struct ResolvedRef {
 impl ResolvedRef {
     /// The markdown the link is written as, from `from` to `to`.
     pub fn markdown_at(&self, from: &str, to: &str) -> String {
-        let relative = crate::harness::translator::relative_path(from, to);
-        let encoded: Vec<String> = relative
-            .split('/')
-            .map(|segment| match segment {
-                ".." | "." => segment.to_owned(),
-                _ => markdown_link::encode_uri_component(segment),
-            })
-            .collect();
-        let href = format!("{}{}", encoded.join("/"), self.suffix);
+        let path = markdown_link::relative_link(from, to, None);
+        let href = format!("{path}{}", self.suffix);
         match self.form {
             LinkForm::Link => format!("[{}]({href})", self.label),
             LinkForm::Image => format!("![{}]({href})", self.label),
