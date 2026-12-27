@@ -44,7 +44,7 @@ permissions:
 
 # A pull request keeps only its newest run. Each push to main gets a group of
 # its own: in a shared group a newer push cancels the one still pending, and
-# the paths it changed would then never reach `rust-macos`, which runs only here.
+# the paths it changed would then reach `rust-macos` only before a release.
 concurrency:
   group: rust-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
