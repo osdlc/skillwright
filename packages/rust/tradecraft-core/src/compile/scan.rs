@@ -502,7 +502,7 @@ fn sigil_at(bytes: &[u8], offset: usize) -> bool {
 
 /// Every hand-written call in `body`'s prose: each string of `forms` found
 /// where its sigil does not continue a word or path and the character after
-/// it is not `a` to `z`, a digit or `-`, with the name to write instead
+/// it is not `a` to `z`, a digit or `-`, with the call target to write instead
 /// (spec section 4 rule 8). Code, by the rules [`SCAN`] uses, is not read,
 /// except math: its `$` is also Codex's sigil, so `$…$` around two calls on
 /// one line is still prose. A `\` before the sigil does not escape it.

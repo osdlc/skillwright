@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `/[[<p>:<s>]]` calls skill or command `<s>` of plugin `<p>`, for a name two plugins share.
+
+### Changed
+
+- The `skill-call-ambiguous` refusal gives the qualified call to each skill, and a `/[[call]]` that spells a path to a note is refused with the qualified call to write. The `literal-skill-call` refusal and the `link-not-call` warning give the qualified call when two plugins share the name.
+
 ## [0.52.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.52.0) - 2026-12-25
 
 ### Added

@@ -134,7 +134,7 @@ is still needed off a terminal.
 | A note with malformed frontmatter embedded its body. | An error that names both notes (section 5 rule 4). |
 | A hand-written call string was refused in prose and code, including a bare `/setup` for a skill of the note's own plugin. `\/tools:setup` kept it as text. | Refused in prose only, in the four forms that name the plugin (section 4 rule 8). A bare `/setup` is not checked. In code it ships as written, and there is no escape form. |
 | `\[[x]]` shipped with its backslash, as `\[[x]]`. | It ships as `[[x]]`: the backslash is removed (section 4 rule 13). |
-| Two skills sharing a called name: `skill-call-ambiguous`, with the path of the one meant as the fix. | An error that names both plugins. There is no path form of a call; rename one. |
+| Two skills sharing a called name: `skill-call-ambiguous`, with the path of the one meant as the fix. | An error that names both plugins. There is no path form of a call; write `/[[<p>:<s>]]`, such as `/[[tools:review]]`. |
 
 ### Plugin-root paths
 

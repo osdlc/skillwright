@@ -18,7 +18,7 @@ use crate::frontmatter::EntityKind;
 use crate::guard::within;
 use crate::hooks_file::CANONICAL_ROOT;
 use crate::layout::{Layout, MARKETPLACES_DIR, Place, SHARED_DIR, SharedDir};
-use crate::model::{LinkForm, PluginRootPath, ResolvedRef};
+use crate::model::{LinkForm, PluginRootPath, ResolvedRef, SkillId};
 use crate::note::read_utf8;
 use crate::refusal;
 use crate::vfs::{Vfs, forward_slashed, normalize};
@@ -544,15 +544,19 @@ impl<'a> Renderer<'a> {
             && matches!(component.kind, EntityKind::Skill | EntityKind::Command)
             && self.component_folder(source_path) != resolved.parent().map(Path::to_path_buf)
         {
+            // A link stays in the plugin, so the component is one of its own.
+            let call = self
+                .call_context
+                .skills
+                .call_target(self.plugin.as_deref().unwrap_or_default(), &component.name);
             self.warn(
                 caller.clone(),
                 "link-not-call",
                 format!(
                     "`{written}` links to the note of {} `{}` and ships as a file link. Did \
-                     you mean to call /[[{}]]?",
+                     you mean to call /[[{call}]]?",
                     component.kind.as_str(),
                     component.name,
-                    component.name
                 ),
             );
         }
@@ -586,7 +590,8 @@ impl<'a> Renderer<'a> {
     }
 
     /// The mark a call is written as, or the `skill-call-*` refusal. A call
-    /// names a skill or command of the marketplace by its name.
+    /// names a skill or command of the marketplace by its name, `<s>`, or as
+    /// `<p>:<s>` when two plugins share the name.
     fn record_call(
         &mut self,
         token: &WikiToken<'_>,
@@ -602,13 +607,13 @@ impl<'a> Renderer<'a> {
                  section instead",
             ));
         }
-        let skill = match self.call_context.skills.by_name(&token.target).as_slice() {
+        let skill = match self.call_context.skills.named(&token.target).as_slice() {
             [] => {
                 return Err(self.call_error(
                     refusal::SKILL_CALL_UNRESOLVED,
                     source_path,
                     &written,
-                    format!("names no skill or command in marketplace `{}`", self.market),
+                    self.unresolved_call(&token.target),
                 ));
             }
             [one] => *one,
@@ -628,7 +633,7 @@ impl<'a> Renderer<'a> {
                     refusal::SKILL_CALL_AMBIGUOUS,
                     source_path,
                     &written,
-                    format!("names {}; rename one", named.join(" and ")),
+                    format!("names {}{}", named.join(" and "), write_instead(many)),
                 ));
             }
         };
@@ -646,6 +651,24 @@ impl<'a> Renderer<'a> {
             caller: self.relative_or_verbatim(source_path),
         };
         Ok(marked(&mut self.record.calls, 'c', site))
+    }
+
+    /// What is wrong with a call whose `target` names nothing. A path to a
+    /// skill's or command's note gets the target to write instead.
+    fn unresolved_call(&self, target: &str) -> String {
+        if target.contains('/') {
+            let meant = write_instead(&self.call_context.skills.at_path(target));
+            if !meant.is_empty() {
+                return format!("is a path, and a call takes a name{meant}");
+            }
+        }
+        match target.split_once(':') {
+            Some((plugin, name)) => format!(
+                "names no skill or command `{name}` of a plugin `{plugin}` in marketplace `{}`",
+                self.market
+            ),
+            None => format!("names no skill or command in marketplace `{}`", self.market),
+        }
     }
 
     /// A call error naming the file, the call as written and section 4 rule
@@ -753,6 +776,20 @@ impl<'a> Renderer<'a> {
         self.vault_relative(path)
             .unwrap_or_else(|_| path.display().to_string())
     }
+}
+
+/// `; write …` with the qualified call to each of `skills`, or nothing when
+/// none can be called. An agent cannot: no pack contains agents.
+fn write_instead(skills: &[&SkillId]) -> String {
+    let calls: Vec<String> = skills
+        .iter()
+        .filter(|skill| skill.kind != EntityKind::Agent)
+        .map(|skill| format!("`/[[{}]]`", skill.call_id()))
+        .collect();
+    if calls.is_empty() {
+        return String::new();
+    }
+    format!("; write {}", calls.join(" or "))
 }
 
 /// A resolved link, for [`Renderer::write_link`] to record: the link as

@@ -277,7 +277,8 @@ In:
 - Name lookup gains step 3, `shared/`, after the plugin's own folders.
 - A shared note's links are re-expressed from where it lands in each pack.
   Shared files may use other shared files, and the closure is copied.
-- A qualified call, `/[[<p>:<s>]]`, for a name two plugins share.
+- A qualified call, `/[[<p>:<s>]]`, for a name two plugins share. Done: spec
+  section 4 rule 8.
 - A link into another plugin's folder stays refused. The error names the file
   and says to move it to `shared/`.
 - [#147](https://github.com/osdlc/skillwright/issues/147), done: warn on a
@@ -318,7 +319,7 @@ are a stretch, taken only if dev's migration shows a moon task is not enough.
 - [x] A link from a shared note to another shared note resolves in every pack
       that copies both.
 - [x] A link from a shared note to a plugin's file is refused.
-- [ ] `/[[craft:decision-make]]` renders each harness's call. A vault-path
+- [x] `/[[craft:decision-make]]` renders each harness's call. A vault-path
       call is refused, and the error gives the qualified spelling.
 - [x] A link into another plugin's folder is refused with a hint to use
       `shared/`.

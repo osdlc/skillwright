@@ -158,7 +158,7 @@ pub(crate) fn load_for(
     );
     let calls = CallContext {
         skills: &index,
-        hand_written: hand_written_forms(&plugins, roots, config)?,
+        hand_written: hand_written_forms(&plugins, roots, config, &index)?,
     };
     let compiled = resolve_members(vfs, layout, &market, &cascade, roots, &calls, &mut plugins)?;
     for warning in compiled {
@@ -451,8 +451,8 @@ fn skill_index<'a>(components: impl Iterator<Item = &'a DiscoveredComponent>) ->
     SkillIndex::new(components.filter_map(SkillId::of).collect::<Vec<_>>())
 }
 
-/// The call strings a body may not write by hand, each with the name to
-/// write as `/[[name]]` (spec section 4 rule 8): every built harness's form
+/// The call strings a body may not write by hand, each with the target
+/// to write as `/[[target]]` (spec section 4 rule 8): every built harness's form
 /// for each skill, and for each command where the harness's pack contains
 /// commands, with that harness's naming for the plugin. A form without the
 /// plugin in it, such as Cursor's `/setup` under `naming: bare`, is left out:
@@ -465,6 +465,7 @@ fn hand_written_forms(
     plugins: &BTreeMap<String, Plugin>,
     roots: &[Harness],
     config: &MarketplaceConfig,
+    index: &SkillIndex,
 ) -> Result<BTreeMap<String, String>, CoreError> {
     let mut forms = BTreeMap::new();
     for &root in roots {
@@ -484,7 +485,7 @@ fn hand_written_forms(
                     &plugin.name,
                     member.name(),
                 ) {
-                    forms.insert(form, member.name().to_owned());
+                    forms.insert(form, index.call_target(&plugin.name, member.name()));
                 }
             }
         }

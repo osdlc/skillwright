@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `/[[plugin:skill]]` calls a skill or command by its plugin's name, so two plugins can have a skill of one name and both can be called. The error for a bare call to a shared name, and for a call written as a path, says which qualified call to write.
+
 ## [0.13.0](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.13.0) - 2026-12-25
 
 ### Added
