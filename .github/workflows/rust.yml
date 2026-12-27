@@ -22,7 +22,8 @@
 # no Rust file.
 #
 # A check step runs even when an earlier one failed (`!cancelled()`), so one
-# run reports every failure.
+# run reports every failure. The exception is the release-plz dry run, which
+# needs the steps before it to pass.
 #
 # The toolchain is the pin in packages/rust/rust-toolchain.toml, except for
 # the MSRV test (the workspace `rust-version`) and the minimal-versions
@@ -40,8 +41,11 @@ on:
 permissions:
   contents: read
 
+# A pull request keeps only its newest run. Each push to main gets a group of
+# its own: in a shared group a newer push cancels the one still pending, and
+# the paths it changed would then never reach `rust-macos`, which runs only here.
 concurrency:
-  group: rust-${{ github.ref }}
+  group: rust-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
