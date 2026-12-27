@@ -8,8 +8,8 @@ use std::path::Path;
 use tradecraft_core::model::LoadRequest;
 use tradecraft_core::refusal;
 use tradecraft_core::{
-    BuildScope, BuildSettings, CoreError, DiscoveryWarning, ExportMode, ExportUnit, MemVfs,
-    RootFile, SharedDefaults, UnitStatus, VaultRequest, Vfs, discover_components,
+    BuildSettings, CoreError, DiscoveryWarning, ExportMode, ExportUnit, MemVfs, RootFile,
+    SharedDefaults, UnitStatus, VaultRequest, Vfs, discover_components,
 };
 
 /// `build_vault` over the one marketplace a request covers: its report.
@@ -56,7 +56,7 @@ fn an_export_request_takes_its_vault_root() {
 #[test]
 fn a_load_request_takes_its_inputs() {
     let mut load = LoadRequest::new("/vault");
-    load.scope = BuildScope::Marketplace("house".to_owned());
+    load.marketplace = Some("house".to_owned());
     assert!(load.harnesses.is_empty());
 }
 

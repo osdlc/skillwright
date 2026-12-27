@@ -775,16 +775,23 @@ impl Harness {
     }
 
     /// The paths this harness owns in a marketplace directory: its packs
-    /// folder and its marketplace manifest.
+    /// folder and its marketplace manifest. With `plugin`, that plugin's pack
+    /// in place of the folder. The manifest is then shared: a plugin owns its
+    /// entry in it.
     ///
     /// Everything it renders lands at one of these, and nothing else in the
     /// directory is read, compared or replaced. That is what lets every
     /// harness share one directory, and what lets that directory be a
     /// repository root: the folders around them, such as `.agents/skills/`,
     /// hold what people author.
-    pub(crate) fn owned_paths(self) -> Vec<&'static str> {
-        std::iter::once(self.format().policy.packs)
-            .chain(self.format().marketplace_manifest)
+    pub(crate) fn owned_paths(self, plugin: Option<&str>) -> Vec<String> {
+        let packs = self.format().policy.packs;
+        let packs = match plugin {
+            Some(plugin) => format!("{packs}/{plugin}"),
+            None => packs.to_owned(),
+        };
+        std::iter::once(packs)
+            .chain(self.format().marketplace_manifest.map(str::to_owned))
             .collect()
     }
 

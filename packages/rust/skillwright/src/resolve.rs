@@ -34,6 +34,8 @@ pub struct RunFlags {
     /// `--marketplace`: the one marketplace the run covers. Absent means
     /// every one.
     pub marketplace: Option<String>,
+    /// `--plugin`: the one plugin the run covers. Absent means every one.
+    pub plugin: Option<String>,
     /// `--harness`: the harnesses to build. Empty means the root file's
     /// `build.harnesses`.
     pub harnesses: BTreeSet<String>,
@@ -41,11 +43,12 @@ pub struct RunFlags {
 
 /// Find the vault root and load it, writing any failure
 /// to `err` and handing back the exit code it earned. `--marketplace` limits
-/// the run's marketplaces to that one.
+/// the run's marketplaces to that one, and `--plugin` limits it to one plugin.
 ///
 /// No root at or above `cwd` is exit 4, nothing supplied. A `--vault` that is
-/// not a root, a layout error, a bad root file and an unknown marketplace are
-/// run-level blockers, exit 2.
+/// not a root, a layout error, a bad root file, an unknown marketplace and a
+/// plugin that no marketplace or more than one holds are run-level blockers,
+/// exit 2.
 pub fn resolve_run(flags: &RunFlags, cwd: &Path, err: &mut dyn Write) -> Result<LoadedVault, i32> {
     let vault = match &flags.vault {
         Some(flag) => {
@@ -63,17 +66,17 @@ pub fn resolve_run(flags: &RunFlags, cwd: &Path, err: &mut dyn Write) -> Result<
             Err(refused) => return Err(no_config(err, &refused.to_string())),
         },
     };
-    resolve_at(&vault, flags.marketplace.as_deref(), err)
+    let scope = BuildScope::new(flags.marketplace.clone(), flags.plugin.clone());
+    resolve_at(&vault, &scope, err)
 }
 
 /// [`resolve_run`] for a root already found.
 pub fn resolve_at(
     vault: &Path,
-    marketplace: Option<&str>,
+    scope: &BuildScope,
     err: &mut dyn Write,
 ) -> Result<LoadedVault, i32> {
-    let scope = BuildScope::from(marketplace.map(str::to_owned));
-    let loaded = load_vault(&NativeVfs, vault, &scope)
+    let loaded = load_vault(&NativeVfs, vault, scope)
         .map_err(|problem| refused(err, &problem.to_string()))?;
     print_warnings(&loaded.settings, &loaded.root_file, err);
     Ok(loaded)

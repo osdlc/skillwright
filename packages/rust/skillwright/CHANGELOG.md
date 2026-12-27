@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `build --plugin <p>` and `check --plugin <p>` build or check one plugin: its pack for each harness and its entry in each marketplace manifest. Every other pack and entry stays as it is. The whole marketplace is still checked. `bump --changed-since <ref|dir> --plugin <p>` looks at that plugin only. When several marketplaces hold the name, add `--marketplace <m>`.
+
+### Breaking
+
+API:
+
+- `resolve::resolve_at` takes a `&BuildScope` in place of a marketplace name, and `RunFlags` has a `plugin` field.
+
 ## [0.13.0](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.13.0) - 2026-12-25
 
 ### Added

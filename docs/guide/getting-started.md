@@ -79,6 +79,9 @@ skillwright check          # exits 1 if the output differs from the vault
 the manifests it writes. Without `--yes`, `build` shows what it will write and
 asks first.
 
+With several plugins, `--plugin <p>` builds or checks one and leaves the
+others' output as it is.
+
 Set `build.harnesses` in `skillwright.md` to build for fewer harnesses, or
 pass `--harness <name>` to `build` and `check` for one run. Repeat it for
 several.

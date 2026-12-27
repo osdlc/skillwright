@@ -58,7 +58,8 @@ impl ExportVerb {
 /// identical.
 ///
 /// Each marketplace is built into its own `dist/<m>/`, or only the one
-/// `--marketplace` names. The core plans every marketplace first; a build
+/// `--marketplace` names. With `--plugin`, only that plugin's packs and
+/// manifest entries are built or checked. The core plans every marketplace first; a build
 /// then asks once, and writes every one or none. The run exits 2 when any
 /// marketplace was refused, else 1 when a check found drift.
 pub fn run_export(verb: ExportVerb, flags: &RunFlags, ctx: &mut CommandContext<'_>) -> i32 {
@@ -151,11 +152,15 @@ fn confirm_build(loaded: &LoadedVault, flags: &RunFlags, ctx: &mut CommandContex
     // The harnesses are named, and the paths each one replaces with them.
     // The list comes from the core, not from a copy of the table here. The
     // plan before this one has already refused an unknown harness.
-    let owned = owned_paths(&loaded.settings, &flags.harnesses).unwrap_or_default();
+    let owned = owned_paths(loaded, &flags.harnesses).unwrap_or_default();
     // The paths are padded to each other so the harness names line up after
     // them, the way `plan_flow` lines the labels up against each other.
     let width = owned.iter().map(|(_, path)| path.len()).max().unwrap_or(0);
-    let mut lines = vec!["build the marketplace".to_string(), String::new()];
+    let what = match &loaded.plugin {
+        Some(plugin) => format!("build the plugin `{plugin}`"),
+        None => "build the marketplace".to_string(),
+    };
+    let mut lines = vec![what, String::new()];
     for market in &loaded.marketplaces {
         lines.extend(plan_flow(&[
             ("from vault", vec![loaded.root.display().to_string()]),
@@ -170,8 +175,16 @@ fn confirm_build(loaded: &LoadedVault, flags: &RunFlags, ctx: &mut CommandContex
         ]));
         lines.push(String::new());
     }
-    lines.push("Each of those is replaced whole, and what the vault no longer".to_string());
-    lines.push("produces is removed. Nothing else in that directory is touched.".to_string());
+    lines.extend(match &loaded.plugin {
+        Some(plugin) => [
+            "Each pack is replaced whole. In each marketplace manifest only the".to_string(),
+            format!("entry of `{plugin}` changes. Nothing else in that directory is touched."),
+        ],
+        None => [
+            "Each of those is replaced whole, and what the vault no longer".to_string(),
+            "produces is removed. Nothing else in that directory is touched.".to_string(),
+        ],
+    });
     confirm_write("build", &lines, ctx.err)
 }
 

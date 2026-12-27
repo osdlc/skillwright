@@ -55,14 +55,15 @@ struct ReadOnlyGlobals {
 
 impl ReadOnlyGlobals {
     /// The run's flags for a verb that writes nothing.
-    fn run(&self, marketplace: Option<&str>, harness: &HarnessArg) -> RunFlags {
+    fn run(&self, scope: &ScopeArgs, harness: &HarnessArg) -> RunFlags {
         RunFlags {
             vault: self.vault.clone(),
             json: self.json,
             quiet: self.quiet,
             dry_run: false,
             yes: false,
-            marketplace: marketplace.map(str::to_owned),
+            marketplace: scope.marketplace.clone(),
+            plugin: scope.plugin.clone(),
             harnesses: harness.names.iter().cloned().collect(),
         }
     }
@@ -85,11 +86,11 @@ struct Globals {
 
 impl Globals {
     /// [`ReadOnlyGlobals::run`], with `--dry-run` and `--yes`.
-    fn run(&self, marketplace: Option<&str>, harness: &HarnessArg) -> RunFlags {
+    fn run(&self, scope: &ScopeArgs, harness: &HarnessArg) -> RunFlags {
         RunFlags {
             dry_run: self.dry_run,
             yes: self.yes,
-            ..self.read_only.run(marketplace, harness)
+            ..self.read_only.run(scope, harness)
         }
     }
 }
@@ -179,11 +180,21 @@ enum Verb {
 /// things to do with the comparison.
 #[derive(Args, Debug)]
 struct ExportArgs {
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[command(flatten)]
+    harness: HarnessArg,
+}
+
+/// The part of the vault `build` and `check` cover.
+#[derive(Args, Debug)]
+struct ScopeArgs {
     /// The one marketplace under `marketplaces/` to build or check. Absent means every one.
     #[arg(long, value_name = "name")]
     marketplace: Option<String>,
-    #[command(flatten)]
-    harness: HarnessArg,
+    /// The one plugin to build or check, by its folder name. Only its packs and its entry in each marketplace manifest are touched. Add `--marketplace` when several marketplaces hold the name.
+    #[arg(long, value_name = "name")]
+    plugin: Option<String>,
 }
 
 /// `--harness`, which `build`, `check` and `bump` share.
@@ -242,6 +253,14 @@ struct BumpArgs {
     /// a temporary folder.
     #[arg(long, value_name = "ref|dir", conflicts_with = "plugin")]
     changed_since: Option<String>,
+    /// With `--changed-since`, look at this plugin only.
+    #[arg(
+        long = "plugin",
+        value_name = "name",
+        requires = "changed_since",
+        conflicts_with = "plugin"
+    )]
+    only_plugin: Option<String>,
     /// The marketplace to work in. With no plugin named, bump the marketplace itself.
     #[arg(long, value_name = "name")]
     marketplace: Option<String>,
@@ -272,7 +291,13 @@ impl BumpArgs {
             } else {
                 BumpLevel::Patch
             },
-            run: self.globals.run(self.marketplace.as_deref(), &self.harness),
+            run: self.globals.run(
+                &ScopeArgs {
+                    marketplace: self.marketplace.clone(),
+                    plugin: self.only_plugin.clone(),
+                },
+                &self.harness,
+            ),
         }
     }
 }
@@ -312,16 +337,12 @@ pub fn run_with(argv: &[String], ctx: &mut CommandContext<'_>) -> i32 {
         ),
         Verb::Build(args) => {
             let export = &args.export;
-            let flags = args
-                .globals
-                .run(export.marketplace.as_deref(), &export.harness);
+            let flags = args.globals.run(&export.scope, &export.harness);
             run_export(ExportVerb::Build, &flags, ctx)
         }
         Verb::Check(args) => {
             let export = &args.export;
-            let flags = args
-                .globals
-                .run(export.marketplace.as_deref(), &export.harness);
+            let flags = args.globals.run(&export.scope, &export.harness);
             run_export(ExportVerb::Check, &flags, ctx)
         }
         Verb::Bump(args) => run_bump(&args.flags(), ctx),

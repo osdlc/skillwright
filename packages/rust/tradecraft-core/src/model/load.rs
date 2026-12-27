@@ -34,7 +34,6 @@ use crate::text::named;
 
 pub use crate::layout::CHANGELOG_FILE;
 use crate::layout::{Layout, Place, SharedDir};
-use crate::model::vault::BuildScope;
 use crate::vfs::{Vfs, normalize};
 
 /// What a marketplace load reads: this vault, this marketplace of it, for
@@ -48,8 +47,8 @@ pub struct LoadRequest {
     pub vault_root: PathBuf,
     /// Which marketplace to load, by folder. Absent names the vault's only
     /// one.
-    #[serde(default, rename = "marketplace")]
-    pub scope: BuildScope,
+    #[serde(default)]
+    pub marketplace: Option<String>,
     /// Which harnesses to load for, by canonical name. It replaces the root
     /// file's `build.harnesses`; empty means that list. A body no harness
     /// here admits is read but not resolved.
@@ -63,7 +62,7 @@ impl LoadRequest {
     pub fn new(vault_root: impl Into<PathBuf>) -> Self {
         Self {
             vault_root: vault_root.into(),
-            scope: BuildScope::Vault,
+            marketplace: None,
             harnesses: BTreeSet::new(),
         }
     }
@@ -119,21 +118,22 @@ pub fn load(vfs: &dyn Vfs, request: &LoadRequest) -> Result<Marketplace, CoreErr
     let root = crate::model::vault::read_root_file(vfs, &layout.root)?;
     let roots = built_harnesses(&root, &request.harnesses)?;
     let scan = discover_in(vfs, &layout)?;
-    load_for(vfs, &layout, &scan, &request.scope, &roots, &root.defaults)
+    let market = request.marketplace.as_deref();
+    load_for(vfs, &layout, &scan, market, &roots, &root.defaults)
 }
 
 /// [`load`] with the root file and pass 1 already done: `scan` is
-/// [`discover_in`] over `layout`, `roots` the harnesses the model is for, and
-/// `defaults` the root file's shared defaults.
+/// [`discover_in`] over `layout`, `marketplace` the one to load, `roots` the
+/// harnesses the model is for, and `defaults` the root file's shared defaults.
 pub(crate) fn load_for(
     vfs: &dyn Vfs,
     layout: &Layout,
     scan: &DiscoveryReport,
-    scope: &BuildScope,
+    marketplace: Option<&str>,
     roots: &[Harness],
     defaults: &SharedDefaults,
 ) -> Result<Marketplace, CoreError> {
-    refuse_skipped(scan, scope)?;
+    refuse_skipped(scan, marketplace)?;
     let Members {
         market,
         cascade,
@@ -141,7 +141,7 @@ pub(crate) fn load_for(
         uncarried,
         mut warnings,
         checked,
-    } = members(scan, scope, defaults, &layout.root)?;
+    } = members(scan, marketplace, defaults, &layout.root)?;
     let config = &cascade.config;
     pack_files(vfs, layout, &market, &mut plugins)?;
     warnings.extend(changelog_warnings(vfs, layout, &market, config));
@@ -179,17 +179,15 @@ pub(crate) fn load_for(
     })
 }
 
-/// Refuses a build over notes the scan skipped in `scope`. A note in another
+/// Refuses a build over notes the scan skipped in `marketplace`. A note in another
 /// marketplace does not stop a build of this one.
 ///
 /// # Errors
 ///
 /// `refused: unreadable-note`, or `refused: malformed` when each skipped
 /// note holds a value of the wrong kind.
-fn refuse_skipped(scan: &DiscoveryReport, scope: &BuildScope) -> Result<(), CoreError> {
-    let market_prefix = scope
-        .marketplace()
-        .map(|m| format!("{}/{m}/", crate::layout::MARKETPLACES_DIR));
+fn refuse_skipped(scan: &DiscoveryReport, marketplace: Option<&str>) -> Result<(), CoreError> {
+    let market_prefix = marketplace.map(|m| format!("{}/{m}/", crate::layout::MARKETPLACES_DIR));
     let skipped: Vec<&SkippedNote> = scan
         .skipped
         .iter()
@@ -242,7 +240,7 @@ struct Members {
     checked: usize,
 }
 
-/// The members of the marketplace `scope` names, grouped by plugin.
+/// The members of the marketplace `marketplace` names, grouped by plugin.
 ///
 /// # Errors
 ///
@@ -251,7 +249,7 @@ struct Members {
 /// `missing-description` and `empty-marketplace`.
 fn members(
     scan: &DiscoveryReport,
-    scope: &BuildScope,
+    marketplace: Option<&str>,
     defaults: &SharedDefaults,
     vault_root: &Path,
 ) -> Result<Members, CoreError> {
@@ -259,7 +257,7 @@ fn members(
     // Which marketplaces the vault holds is read from every kind, not from the
     // skills alone: one holding only commands still exists, and naming it must
     // say it holds nothing to build rather than that it is not there.
-    let market = resolve_marketplace(discovered, scope.marketplace())?;
+    let market = resolve_marketplace(discovered, marketplace)?;
     let cascade = Cascade::over(discovered, &market, defaults);
     // Before members inherit a block, so a wrong value names its container.
     crate::harness::manifest::check_block_values(&cascade.config)?;

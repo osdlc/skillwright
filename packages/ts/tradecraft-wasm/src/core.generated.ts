@@ -339,13 +339,26 @@ export interface DiscoveryWarning {
   detail: string;
 }
 
-/** A build or check of every marketplace in a vault, or of the one named. */
+/**
+ * A build or check of every marketplace in a vault, or of the marketplace or
+ * plugin named.
+ */
 export interface VaultRequest {
   /** Absolute path to the vault root. */
   vault_root: string;
 
-  /** Which marketplace to build, by folder. Absent builds every one. */
+  /**
+   * Which marketplace to build, by folder. Absent builds every one, or
+   * with `plugin`, the one that holds it.
+   */
   marketplace?: string;
+
+  /**
+   * Which plugin to build, by folder. The build writes only its packs and
+   * its entry in each marketplace manifest. `marketplace` is needed when
+   * several marketplaces hold a plugin of this name.
+   */
+  plugin?: string;
 
   /**
    * Which harnesses to build, by name. It replaces the root file's

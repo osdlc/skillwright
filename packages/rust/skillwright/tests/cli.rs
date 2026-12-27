@@ -771,6 +771,51 @@ fn json_over_several_marketplaces_is_one_document() {
     );
 }
 
+/// `build --plugin` writes one plugin and `check --plugin` looks at one. A
+/// name two marketplaces hold needs `--marketplace`.
+#[test]
+fn plugin_builds_and_checks_one_plugin() {
+    let (_dir, vault) = fixture();
+    for (rel, text) in plugin_files("acme", "extra") {
+        write_all(&vault, &[(&rel, &text)]);
+    }
+    let built = run(&["build", "--plugin", "tools", "--yes"], &vault);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    assert!(built.stdout.contains("claude/tools"), "{}", built.stdout);
+    assert!(!built.stdout.contains("extra"), "{}", built.stdout);
+    let packs = vault.join("dist/acme/.claude-plugin/packs");
+    assert!(packs.join("tools").is_dir());
+    assert!(!packs.join("extra").exists());
+
+    let own = run(&["check", "--plugin", "tools"], &vault);
+    assert_eq!(own.code, 0, "{}", own.stderr);
+    let other = run(&["check", "--plugin", "extra"], &vault);
+    assert_eq!(other.code, 1, "{}", other.stderr);
+    assert_eq!(run(&["check"], &vault).code, 1);
+
+    let unknown = run(&["check", "--plugin", "nope"], &vault);
+    assert_eq!(unknown.code, 2, "{}", unknown.stderr);
+    assert!(
+        unknown.stderr.contains("unknown-plugin") && unknown.stderr.contains("`extra`, `tools`"),
+        "{}",
+        unknown.stderr
+    );
+}
+
+#[test]
+fn a_plugin_two_marketplaces_hold_needs_marketplace() {
+    let (_dir, vault) = two_marketplaces();
+    let both = run(&["build", "--plugin", "p", "--yes"], &vault);
+    assert_eq!(both.code, 2, "{}", both.stderr);
+    assert!(both.stderr.contains("ambiguous-plugin"), "{}", both.stderr);
+    assert!(!vault.join("dist").exists());
+    let argv = ["build", "--plugin", "p", "--marketplace", "b", "--yes"];
+    let one = run(&argv, &vault);
+    assert_eq!(one.code, 0, "{}", one.stderr);
+    assert!(vault.join("dist/b/.claude-plugin/packs/p").is_dir());
+    assert!(!vault.join("dist/a").exists());
+}
+
 #[test]
 fn the_working_directory_never_picks_a_marketplace() {
     let (_dir, vault) = two_marketplaces();

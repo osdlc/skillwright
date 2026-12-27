@@ -7,6 +7,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A build or check can cover one plugin. `BuildScope::Plugin { marketplace, plugin }` loads and checks the plugin's whole marketplace, then compares and writes only its pack for each harness and its entry in each marketplace manifest. A `VaultRequest` spells it with the new `plugin` key. `BuildScope::new` and `BuildScope::plugin`, `LoadedVault::plugin`, and the tokens `refusal::UNKNOWN_PLUGIN` and `refusal::AMBIGUOUS_PLUGIN` are added.
+
+### Breaking
+
+API:
+
+- `owned_paths` takes the `LoadedVault` in place of its `RootFile`, and returns `(Harness, String)` pairs.
+- `LoadRequest` holds `marketplace: Option<String>` in place of `scope`: a load reads a whole marketplace. Its JSON shape is unchanged.
+- `BuildScope` no longer converts from and to `Option<String>`. Use `BuildScope::new`.
+
 ## [0.52.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.52.0) - 2026-12-25
 
 ### Added
