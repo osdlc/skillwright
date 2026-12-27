@@ -708,6 +708,24 @@ fn a_plugin_and_changed_since_together_are_a_usage_error() {
     assert_eq!(result.code, 3, "{}", result.stderr);
 }
 
+/// A bump reads a baseline's packs, so a catalog it cannot read does not stop
+/// it, with `--plugin` or without.
+#[test]
+fn an_unreadable_catalog_in_a_baseline_does_not_stop_a_bump() {
+    let dir = project("");
+    let root = dir.path();
+    let built = run(&["build", "--yes"], root);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let catalog = root.join(BUILT).join(".claude-plugin/marketplace.json");
+    write(&catalog, "{}");
+    write_skill(root, "widget", "Changed.");
+    for extra in [&[][..], &["--plugin", "widget"]] {
+        let result = dry_bump(root, BUILT, extra);
+        assert_eq!(result.code, 0, "{extra:?}: {}", result.stderr);
+        assert_eq!(statuses(&result)["widget"], "dry-run", "{extra:?}");
+    }
+}
+
 /// `--plugin` only narrows `--changed-since`: `bump <p>` names the plugin to
 /// raise.
 #[test]

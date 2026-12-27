@@ -493,7 +493,10 @@ fn plan_with(
     };
     for (&spec, files) in roots.iter().zip(rendered) {
         let files = match plugin {
-            Some(plugin) => narrowed(vfs, &out, spec, plugin, files)?,
+            Some(plugin) => {
+                let baseline = options.compare_with.is_some();
+                narrowed(vfs, &out, spec, plugin, baseline, files)?
+            }
             None => files,
         };
         let (root_units, equal) = compare_root(vfs, &out, spec, &market, plugin, &files)?;
@@ -550,7 +553,7 @@ fn report_head(market: &Marketplace, plugin: Option<&str>, mode: ExportMode) -> 
 
 /// `files`, one root's render of the whole marketplace, cut down to what
 /// `plugin` owns: its pack, and the manifest installed in `out` with only the
-/// plugin's entry replaced.
+/// plugin's entry replaced. `baseline` says `out` is only compared with.
 ///
 /// # Errors
 ///
@@ -561,6 +564,7 @@ fn narrowed(
     out: &Path,
     spec: Harness,
     plugin: &str,
+    baseline: bool,
     mut files: BTreeMap<String, PreviewWrite>,
 ) -> Result<BTreeMap<String, PreviewWrite>, CoreError> {
     let manifest = spec
@@ -570,7 +574,8 @@ fn narrowed(
     let pack = format!("{}/{plugin}/", spec.format().policy.packs);
     files.retain(|path, _| path.starts_with(&pack));
     if let Some((path, mut write)) = manifest
-        && let Some(bytes) = catalog::with_entry(vfs, &out.join(&path), &write.bytes, plugin)?
+        && let Some(bytes) =
+            catalog::with_entry(vfs, &out.join(&path), &write.bytes, plugin, baseline)?
     {
         write.bytes = bytes;
         files.insert(path, write);

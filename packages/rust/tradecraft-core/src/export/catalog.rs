@@ -63,6 +63,9 @@ fn name_of(entry: &str) -> String {
 /// no manifest at `path`, it is `rendered` listing only `plugin`, or `None`
 /// when `rendered` does not list it.
 ///
+/// With `baseline`, the file is only compared with and never written, so one
+/// that cannot be read counts as no manifest.
+///
 /// # Errors
 ///
 /// `refused: foreign-tree` — what is at `path` is not a JSON object with a
@@ -72,6 +75,7 @@ pub(super) fn with_entry(
     path: &Path,
     rendered: &[u8],
     plugin: &str,
+    baseline: bool,
 ) -> Result<Option<Vec<u8>>, CoreError> {
     let rendered = String::from_utf8_lossy(rendered);
     let unreadable = || {
@@ -87,15 +91,20 @@ pub(super) fn with_entry(
     };
     let mut fresh = Catalog::read(&rendered).ok_or_else(unreadable)?;
     fresh.entries.retain(|entry| name_of(entry) == plugin);
+    let alone = || (!fresh.entries.is_empty()).then(|| fresh.text().into_bytes());
     if !vfs.exists(path) {
-        return Ok((!fresh.entries.is_empty()).then(|| fresh.text().into_bytes()));
+        return Ok(alone());
     }
     let installed = vfs
         .read_file(path)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or_else(unreadable)?;
-    let mut catalog = Catalog::read(&installed).ok_or_else(unreadable)?;
+        .unwrap_or_default();
+    let mut catalog = match Catalog::read(&installed) {
+        Some(catalog) => catalog,
+        None if baseline => return Ok(alone()),
+        None => return Err(unreadable()),
+    };
     let names: Vec<String> = catalog.entries.iter().map(|entry| name_of(entry)).collect();
     let at = names
         .iter()
