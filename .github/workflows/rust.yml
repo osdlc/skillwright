@@ -208,6 +208,19 @@ jobs:
           rm -f Cargo.lock
           cargo generate-lockfile
 
+      # Two versions of markdown-link would read links two ways, as the note
+      # scan and the fragment selection did until #155. The fresh lockfile is
+      # what `cargo install` without `--locked` gets.
+      - name: One markdown-link
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          versions="$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "markdown-link") | .version')"
+          if [ "$(wc -l <<< "$versions")" -ne 1 ]; then
+            echo "::error::The build resolves more than one markdown-link: ${versions//$'\n'/, }"
+            exit 1
+          fi
+
       - name: Test on the MSRV
         if: steps.changes.outputs.rust == 'true'
         run: cargo test --workspace --locked

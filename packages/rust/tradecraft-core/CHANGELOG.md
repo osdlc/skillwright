@@ -7,6 +7,26 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking
+
+API:
+
+- `settings::REFUSED_BUILD_KEYS`, `settings::V1_ROOT_KEYS` and `keys::REFUSED_BLOCK_KEYS` are removed. `keys::REMOVED_KEYS` lists every removed key with where it is refused, and `keys::removed_key` looks one up.
+
+### Changed
+
+- `yaml-splice` reads every note, `skillwright.md` and embedded note, in place of `serde_yaml`. It is the reader `bump` edits with. An ordinary note reads as before. What changes:
+  - A number that cannot be carried exactly, such as an unquoted `12e4567` or `.nan`, is refused with a message that says to quote it. `.nan` and `.inf` were dropped.
+  - An unquoted number with a leading zero, such as `010`, is a number and not text, and `0b11` is text and not a number.
+  - A custom tag, such as `!x value`, is ignored. It became a mapping with the tag as its key.
+  - Two keys that read as one text, such as `1` and `'1'`, are refused. One of them was dropped.
+  - `skillwright.md` is refused as a whole when any key in it is a list or a mapping.
+- A skill's `agents/openai.yaml` quotes with `"` and indents lists by two more spaces. Its values are the same.
+
+### Fixed
+
+- A link to a file whose path has parentheses that do not balance, such as `1) intro.md`, has them percent-encoded. The link ended early.
+
 ## [0.52.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.51.0...tradecraft-core/v0.52.0) - 2026-12-25
 
 ### Added
