@@ -1,0 +1,21 @@
+# Removes the attribution that Claude's tools inject into pull request
+# descriptions. The work is osdlc/osdlc's pr-footer.yml, called here; this file
+# only says when it runs. A pull request with nothing to remove takes no runner.
+# When this file changes on main, every pull request is cleaned once.
+name: pr-footer
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, closed]
+  push:
+    branches: [main]
+    paths: [.github/workflows/pr-footer.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pr-footer:
+    permissions:
+      pull-requests: write # the description
+    uses: osdlc/osdlc/.github/workflows/pr-footer.yml@main
