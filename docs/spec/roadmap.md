@@ -521,6 +521,8 @@ Section 10 gains the `adopt` command.
       frontmatter form.
 - [ ] `--from-git` reads the tree without a checkout.
 - [ ] A loose file is never dropped without a line in the report.
+- [ ] Adopting a git source again after its upstream moved updates the note. The
+      new commit does not make it look like another source.
 - [ ] The determined app's adopt calls run on the new API.
 - [ ] [#51](https://github.com/osdlc/skillwright/issues/51)'s question is
       answered by agent-adapt's parse direction.
@@ -582,6 +584,9 @@ Out: everything until it has a user and a spec section.
 ### v2 rules it touches
 
 Section 3 (`hooks/` holds only `hooks.json`) and section 4 rule 23 (Cursor).
+
+How far a hook's data is translated when it runs is proposed in
+[hook-translation.md](../planning/hook-translation.md).
 
 ### Acceptance criteria
 
