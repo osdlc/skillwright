@@ -72,8 +72,9 @@ hooks page says a hook's `tool_name` is `Bash` for shell commands and `apply_pat
 and the matcher runs against that. So a `PreToolUse` hook that matches `Bash` is written for Codex
 with the matcher `shell`, and probably never runs. The code still did this on 2026-12-28.
 
-The same table turns `Edit|Write` into `edit_file|write_file` and `Read` into `read_file`. Those
-probably never match either, since Codex names a file edit `apply_patch`.
+The same table turns `Edit|Write` into `edit_file|write_file` and `Read` into `read_file`. The
+edit names probably never match either, since Codex names a file edit `apply_patch`. What Codex
+calls a file read in a hook is not known.
 
 - [ ] Confirm it in a real Codex session, for `Bash` and for `Edit|Write`. Find out what Codex
       accepts as a matcher for edits and reads.
