@@ -27,6 +27,8 @@ Hook data crosses six surfaces:
 | Event body: tool name, tool input, prompt text | run | not translated |
 | Reply: allow, deny, ask, continue, context, exit code | run | not translated |
 
+The build translates for Claude Code and Codex. The Cursor pack gets no hooks yet, with a warning.
+
 The build-time surfaces are rendered by
 [`agent-adapt`](https://github.com/osdlc/osdlc/tree/main/packages/rust/agent-adapt). The envelope's
 rules are in observe's
@@ -70,9 +72,14 @@ hooks page says a hook's `tool_name` is `Bash` for shell commands and `apply_pat
 and the matcher runs against that. So a `PreToolUse` hook that matches `Bash` is written for Codex
 with the matcher `shell`, and probably never runs. The code still did this on 2026-12-28.
 
-- [ ] Confirm it in a real Codex session.
+The same table turns `Edit|Write` into `edit_file|write_file` and `Read` into `read_file`. Those
+probably never match either, since Codex names a file edit `apply_patch`.
+
+- [ ] Confirm it in a real Codex session, for `Bash` and for `Edit|Write`. Find out what Codex
+      accepts as a matcher for edits and reads.
 - [ ] Give hook matchers their own tool-name table in `agent-adapt`, with a source for each name.
-- [ ] Test that a `Bash` matcher rendered for Codex stays `Bash`.
+- [ ] Test the matchers rendered for Codex: `Bash` stays `Bash`, and `Edit`, `Write` and `Read`
+      become what the session showed.
 
 Cursor has the same kind of gap. Its hook tool types include `Shell`, `Read` and `Write`, and no
 `Edit` is listed there.
@@ -104,9 +111,10 @@ and [Cursor](https://cursor.com/docs/hooks). "None" means the page documents not
 |---|---|---|---|
 | Keep working, on stop | `decision: "block"` and `reason` | the same | `followup_message` |
 | Decide a tool call | `hookSpecificOutput.permissionDecision` | the same | `permission`; `ask` is accepted but not enforced on `preToolUse` |
+| Give the reason for a tool decision | `hookSpecificOutput.permissionDecisionReason` | the same, or exit 2 with the reason on stderr | `agent_message` to the agent, `user_message` to the user, both when denied |
 | Change the tool's input | `hookSpecificOutput.updatedInput` | the same, with allow only | `updated_input` |
 | Add context, before a tool | `hookSpecificOutput.additionalContext` | the same | none |
-| Message to the user | `systemMessage` | `systemMessage` | `user_message` on `preToolUse`; none on `stop` |
+| Message to the user | `systemMessage` | `systemMessage` | `user_message` on `preToolUse`, when denied; none on `stop` |
 | Halt the agent | `continue: false` and `stopReason` | the same | none |
 | Block by exit code | 2 | 2 | 2 |
 

@@ -521,8 +521,9 @@ Section 10 gains the `adopt` command.
       frontmatter form.
 - [ ] `--from-git` reads the tree without a checkout.
 - [ ] A loose file is never dropped without a line in the report.
-- [ ] Adopting a git source again after its upstream moved updates the note. The
-      new commit does not make it look like another source.
+- [ ] Adopting a git source again with `--overwrite` after its upstream moved
+      updates the note. If a source is ever recorded, comparing it ignores the
+      commit.
 - [ ] The determined app's adopt calls run on the new API.
 - [ ] [#51](https://github.com/osdlc/skillwright/issues/51)'s question is
       answered by agent-adapt's parse direction.

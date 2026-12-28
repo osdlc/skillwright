@@ -14,7 +14,8 @@ learn it and build on it.
   and ran from npm, and steps 1 to 3 of the [getting started guide](../guide/getting-started.md)
   worked as written.
 - The release workflow runs `install.sh` against the release's own files, and checks
-  `cargo binstall` on Linux and macOS.
+  `cargo binstall` on Linux and macOS. The `cargo binstall` check only reports; it does not fail
+  the release.
 - The [structure spec](../spec/structure-v2.md), the
   [`skillwright.md` reference](../reference/skillwright-md.md) and the
   [field reference](../reference/fields.md) are written and linked from the README.
@@ -70,7 +71,7 @@ roadmap covers copying output to a location. Not covered there:
 - [ ] Owner: decide whether a vault names its target marketplace, and where.
 
 Several repositories must be able to feed one marketplace without overwriting each other's plugins,
-in either mode.
+in either mode. Both modes need cases in the conformance corpus.
 
 ## Web UI
 
@@ -105,7 +106,9 @@ with install instructions for each harness.
       a field's history may start at its first observation.
 - [ ] Tutorial: turn existing `.claude/skills` into a vault. It waits for M5, Adopt.
 - [ ] Tutorial: publish a team marketplace.
-- [ ] Generate a command reference from the CLI's help.
+- [ ] Put the getting started guide and how-to guides on the site.
+- [ ] Generate a command reference from the CLI's help, and a key reference from the field schema,
+      and rebuild both on each release.
 - [ ] Script terminal demos as [VHS](https://github.com/charmbracelet/vhs) tapes and render them on
       each release, so they do not go stale.
 - [ ] Later: narrated explainer videos.
@@ -125,6 +128,7 @@ with install instructions for each harness.
   hook.
 - A JSON Schema for `skillwright.md` and note frontmatter, submitted to SchemaStore, so editors
   complete keys without a plugin.
+- Adopt more than `SKILL.md` folders: Cursor rules and `AGENTS.md`.
 - An MCP server mode.
 - Shell completions, a man page and `skillwright doctor`.
 - Signed and notarised macOS binaries, and attestations and an SBOM for the GitHub Release files.
