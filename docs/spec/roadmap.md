@@ -47,7 +47,7 @@ The owner wants:
 | **M0. Cleanup** | The code has duplicated helpers, dead paths and local copies of library jobs. The seams the next features need do not exist yet. | The owner. Issues [#46](https://github.com/osdlc/skillwright/issues/46), [#47](https://github.com/osdlc/skillwright/issues/47), [#50](https://github.com/osdlc/skillwright/issues/50), [#141](https://github.com/osdlc/skillwright/issues/141). `cargo install skillwright` built two markdown-link versions until [#155](https://github.com/osdlc/skillwright/pull/155). | The 12-step cleanup below: about -2,400 lines, from steps 1 to 8 as measured plus the estimates for 9 to 12. Plan once over owned paths, one `Harness` enum, one `BuildScope`, structured refusals, one frontmatter reader. | markdown-link: [osdlc/osdlc#649](https://github.com/osdlc/osdlc/pull/649) and [osdlc/osdlc#651](https://github.com/osdlc/osdlc/pull/651) (released in 0.10.0 and 0.11.0). `select` moved in, reference definitions and escapes as tokens (**wait**). typed-git: `toplevel`, `ls_tree`, `paths_into` (**wait**). vfs-walk: `empty_dirs` (**wait**). path-guard: one `Vfs` resolver, `lexical::relative` (no wait). frontmatter-lossless: `LenientSplit::yaml_range` (**wait**). vfs-seam 0.2.1 (released). | Large, about 7 PRs | none |
 | **M1. Build levels** | `build` builds a whole marketplace or nothing. | M3's sync of one plugin needs it. | `--plugin <p>` on `build`, `check` and `bump --changed-since`. A plugin build owns only its packs and its manifest entries. | None required. typed-git git-tree `Vfs` for an in-memory baseline (no wait). | Small to medium | M0 steps 1 to 8 |
 | **M2. Shared assets and cross-plugin links** | A file used by several plugins must be copied into each by hand. A link to another plugin is refused. Path-form calls are gone. | dev `solutions/ontological/plugin/skillwright.md`: 29 `build.assets` entries, `work-identity.mjs` in both `craft` and `sdlc`. 16 `sdlc` skills link `craft` references. 38 path-form calls. [#156](https://github.com/osdlc/skillwright/issues/156): 91 of 295 wikilinks in one vault embed notes outside any plugin. | `marketplaces/<m>/shared/`, copied into each pack that uses it. Step 3 of name lookup. The qualified call `/[[<p>:<s>]]`. | markdown-link: scoped `LinkIndex` (no wait). markdown-link or markdown-corpus: cross-root index, the Rust side of the markdown plan's tasks 27 and 29 (no wait). | Large | M0 |
-| **M3. Install to a location** | Output stops at `dist/<m>/`. Copying it to a repo root, another marketplace repo or a skills folder is a script, with no drift check. | dev `moon.yml:504` (`publish --all`), `scripts/guard-project-skills.ts` (`status --check` in CI), `solutions/ontological/plugin/skillwright.md:6` (`out: ..`), the committed trees under `solutions/ontological/`. skillwright's `plugin-marketplace.ts sync`. The determined app's `publish_note` and `get_publish_status`. | `sync` (copy packs and catalog entries into a tree), `publish` (plain skills into a skills folder), `status [--check]`, deletes through a ledger. | New crate `install-ledger` (**wait**). etag-write: a `Vfs` form and a tree swap (**wait**). agent-adapt: skills-folder paths agree with harness facts (no wait). | Large | M0, M1 |
+| **M3. Install to a location** | Output stops at `dist/<m>/`. Copying it to a repo root, another marketplace repo or a skills folder is a script, with no drift check. | dev `moon.yml:504` (`publish --all`), `scripts/guard-project-skills.ts` (`status --check` in CI), `solutions/ontological/plugin/skillwright.md:6` (`out: ..`), the committed trees under `solutions/ontological/`. skillwright's `plugin-marketplace.ts sync`. The determined app's `publish_note` and `get_publish_status`. | `sync plugins` (copy packs and catalog entries into a tree), `sync skills` (plain skills into a skills folder), `status [--check]`, deletes through a ledger. | New crate `install-ledger` (**wait**). etag-write: a `Vfs` form and a tree swap (**wait**). agent-adapt: skills-folder paths agree with harness facts (no wait). | Large | M0, M1 |
 | **M4. Harness install** | Installing a marketplace into a harness has no command. | osdlc `packages/gh-actions/agent-setup/setup.sh:234` runs `skillwright harness install --git-url`, pinned to 0.7.0, and fakes an empty vault to do it. | `harness install`, `update`, `uninstall`, `link`, `unlink`, through each harness's own plugin CLI. | agent-adapt: a `cli` module with per-harness adapters through a spawn seam (**wait**). New Rust `harness-knowledge` crate (**wait**). | Medium to large | M0, M3 |
 | **M5. Adopt** | Existing `SKILL.md` folders cannot be read into a vault. | The determined app: `adopt_skills_into_vault`, `get_adopt_preview`, `detect_format` in dev's `determined-agent-skills`. [#51](https://github.com/osdlc/skillwright/issues/51). | `adopt <source>` and `adopt --from-git`, into `plugins/<p>/skills/<s>/<s>.md`. | agent-adapt: a parse direction for each renderer (**wait**). typed-git git-tree `Vfs` (**wait**). yaml-splice or frontmatter-lossless: a note-level field edit (**wait**). | Medium | M0 |
 | **M6. Authoring verbs** | Creating, renaming and moving notes, with links rewritten, has no command. | The determined app: `create_note`, `rename_component`, `rename_plugin`, `rename_marketplace`, `move_component`, `delete_component`, `convert_kind`. | `new`, `rename`, `move`, `delete`. | markdown-relink and markdown-corpus: an injected resolver and a `Vfs` `execute` (**wait**). | Medium | M2, M5 |
@@ -74,8 +74,8 @@ flowchart LR
   type and more copies of the git and link code.
 - **M1 before M2.** M1 is small, and M3 needs it. M2 needs the most library
   work, so it goes second, once M0's markdown-link moves have landed.
-- **dev moves at M3, not M2.** dev also needs `out: ..` and project-skill
-  `publish`, which are M3. So putting M2 first would not let dev move sooner.
+- **dev moves at M3, not M2.** dev also needs `out: ..` and its project skills
+  synced, which are M3. So putting M2 first would not let dev move sooner.
 - **M4 can move up.** It needs only M0 and M3's ledger. If osdlc
   `agent-setup` becomes urgent, M4 can go before M3 with `link` deferred to
   after M3.
@@ -91,7 +91,7 @@ flowchart LR
 | The cleanup audit says to build cross-plugin link rewriting after install to a location, because the translator would compute a path across two install roots. | M2 never writes a path across packs. A file used by several plugins is copied into each pack, so every link stays inside one pack. M2 does not need M3. |
 | The ecosystem review places the scoped `LinkIndex` alongside build levels. | M1 does not change how links resolve, so it moves to M2, where resolution gains a step. |
 | v1 kept the install record in tradecraft-core. The ecosystem review proposes a new `install-ledger` crate. | A new crate. dev, sdlc and agent-adapt's `install` have the same need. |
-| The issue assessment ranks `publish` first among features to bring back. | It is in M3. It needs M0's owned-path seam and M1's plugin level. |
+| The issue assessment ranks v1's `publish` first among features to bring back. | It is in M3, as `sync skills` (Q30). It needs M0's owned-path seam and M1's plugin level. |
 
 ### Spec versioning
 
@@ -252,7 +252,7 @@ writing anywhere but `dist/<m>/`.
   (no flag), marketplace (`--marketplace`) and plugin (`--plugin`). Harness is
   a separate axis that `--harness` already covers. There is no skill level for
   `build`, because a harness installs a pack, not a skill. Choosing skills
-  belongs to `publish` in M3.
+  belongs to `sync skills` in M3.
 - **Q5. Does a plugin build rewrite the whole marketplace manifest?**
   Recommendation: no. It writes only its own entry. Rewriting the whole file
   would change other plugins' versions in the catalog while their packs stay
@@ -367,49 +367,57 @@ are a stretch, taken only if dev's migration shows a moon task is not enough.
 
 In:
 
-- `sync`: copy packs and catalog entries from `dist/<m>/` into another tree,
-  such as a repository root or another marketplace repository. With
+- One command, `sync`, copies built output to a destination. The word after it
+  says what lands there (Q30):
+
+  | Command | What lands | Who it is for |
+  |---|---|---|
+  | `sync skills` | Plain skills, in a folder a harness already reads | People working in that folder's repository. Nothing to install. |
+  | `sync plugins` | Whole plugins and the catalog that lists them | People who install a plugin from that marketplace. |
+
+- `sync plugins`: copy packs and catalog entries from `dist/<m>/` into
+  another tree, such as a repository root or another marketplace repository. With
   `--plugin`, it merges one plugin's pack and entry into a manifest it does
   not fully own.
-- `publish`: write plain skills into a harness's skills folder, such as
+- `sync skills`: write plain skills into a harness's skills folder, such as
   `<repo>/.claude/skills/`, with that harness's naming.
 - `status [--check]`: for each destination, report each unit as current,
   stale, foreign or missing. `--check` exits 1 on any problem.
 - A ledger at each destination records what skillwright wrote, from which
   source, with which hash. A removed skill is deleted from the destination.
 - Destinations declared in `skillwright.md`, and `--to <path>` for one run.
-- The publish rails: refuse a destination that is, holds or sits inside
+- The destination rails: refuse a destination that is, holds or sits inside
   `marketplaces/`, and ask before writing into a folder that already holds
   content.
 
-Out: publish targets beyond the four harnesses, per-machine destination files,
+Out: skills folders beyond the four harnesses, per-machine destination files,
 user-level installs through a harness CLI (M4), and agents or commands in a
 skills folder.
 
 ### v2 rules it touches
 
-- D1 stays: `build` writes only `dist/<m>/`. `sync` and `publish` read from it.
+- D1 stays: `build` writes only `dist/<m>/`. `sync` reads from it.
 - Section 9 rule 6 ("Copying the output ... is the consumer's job") is
   amended.
 - Section 2 rule 5: `build.destinations` stays refused. The new key has a new
   name and shape.
 - Section 9 rule 15: `check` stays as it is.
-- Section 10: three commands.
+- Section 10: two commands, `sync` and `status`.
 
 ### Acceptance criteria
 
 - [ ] dev's `solutions/ontological/plugin/` drops `out: ..`, and a declared
-      `sync` writes the committed trees under `solutions/ontological/`.
+      `sync plugins` writes the committed trees under `solutions/ontological/`.
 - [ ] dev's project skills build from `marketplaces/<m>/plugins/<p>/`, and
-      `publish` writes `.claude/skills/` with no byte change on a second run.
+      `sync skills` writes `.claude/skills/` with no byte change on a second run.
 - [ ] `status --check` replaces dev's `scripts/guard-project-skills.ts` checks,
       orphan checks included.
-- [ ] skillwright's `plugin-release.yml` uses `sync --plugin`, and
-      `scripts/plugin-marketplace.ts` is deleted.
+- [ ] skillwright's `plugin-release.yml` uses `sync plugins --plugin`,
+      and `scripts/plugin-marketplace.ts` is deleted.
 - [ ] A destination file skillwright did not write is never changed or
-      removed. `publish` refuses, and `--overwrite <path>` clears one file.
+      removed. `sync` refuses, and `--overwrite <path>` clears one file.
 - [ ] A skill removed from the vault is removed from the destination on the
-      next `publish`.
+      next `sync skills`.
 - [ ] A destination inside `marketplaces/` is refused.
 - [ ] The writes go through the M0 owned-path swap, and roll back on failure.
 - [ ] [#142](https://github.com/osdlc/skillwright/issues/142)'s design notes
@@ -418,13 +426,12 @@ skills folder.
 ### Owner questions
 
 - **Q13. Does install write outside the vault, and how do `check` and
-  `status` see it?** Recommendation: yes, but only `sync` and `publish`, and
-  only to declared destinations or `--to`. `build` and `check` stay inside the
-  vault. `status` reads each destination's ledger. CI runs `check` for the
+  `status` see it?** Recommendation: yes, but only `sync`, and only to
+  declared destinations or `--to`. `build` and `check` stay inside the vault. `status` reads each destination's ledger. CI runs `check` for the
   vault and `status --check` for the destinations.
 - **Q14. Is v1's `--out` a sync step?** Recommendation: yes. `out: ..` becomes
-  a `sync` destination `to: ..`. `--out` on `build` stays removed, so the
-  overlap checks D1 removed stay removed.
+  a `sync plugins` destination `to: ..`. `--out` on `build` stays removed, so
+  the overlap checks D1 removed stay removed.
 - **Q15. Where are destinations declared?** Recommendation: in
   `skillwright.md`, relative to the root, with `--to` for one run. No
   per-machine file in M3. tiered-dirs comes in only if user-level
@@ -432,12 +439,25 @@ skills folder.
 - **Q16. Does skillwright own deletes at a destination?** Recommendation:
   yes, through the ledger. It deletes only what the ledger says it wrote. This
   replaces v1's `unpublish` stub.
-- **Q17. Which targets does `publish` write?** Recommendation: the four
-  harnesses only. `portable`, `opencode`, `copilot`, `amp`, `antigravity` and
+- **Q17. Which skills folders does `sync skills` write?** Recommendation: the
+  four harnesses only. `portable`, `opencode`, `copilot`, `amp`, `antigravity` and
   the aliases stay removed until a user needs one.
 - **Q18. May a project vault skip the marketplace and plugin notes?**
   Recommendation: no. A project vault is one marketplace with one plugin.
-  `publish` writes only its skills. One layout serves both cases.
+  `sync skills` writes only its skills. One layout serves both cases.
+- **Q30. What are the copy commands called?** Recommendation: `sync skills` and
+  `sync plugins`, in place of `publish` and `sync`. Both do one job: copy
+  built output to a destination, and delete there what the vault no longer
+  has. They differ only in what lands, so the name says that. `sync` alone
+  updates every declared destination, and each destination declares `skills`
+  or `plugins`. A run with `--to` must say which. Names not chosen:
+  - `publish` and `sync`: `publish` sounds like the command for handing
+    plugins out, and is the other one.
+  - `sync --as skills|marketplace`: the choice is required, so it is not an
+    option, and `--as marketplace` reads badly beside `--marketplace <m>`.
+  - `export` or `copy`: neither suggests that a removed skill is deleted at
+    the destination.
+  - `install`: M4's `harness install` runs a harness's own plugin CLI.
 
 ## M4. Harness install
 
@@ -612,14 +632,14 @@ How far a hook's data is translated when it runs is proposed in
 | `targets` at every level | Only test fixtures set it. `--harness` and `build.harnesses` choose per run. |
 | `<harness>: {packs}` | No user. It needed the overlap checks D1 removed. |
 | `build.launcher_path` | `${PLUGIN_ROOT}/<path>` covers any shipped file (D9). |
-| `--out` on `build`, `--skills-root`, `--config` | The fixed `dist/<m>/` and `--vault` replace them. M3's `sync` serves the consumers. |
+| `--out` on `build`, `--skills-root`, `--config` | The fixed `dist/<m>/` and `--vault` replace them. M3's `sync plugins` serves the consumers. |
 | `build.assets` with sources outside the vault and arbitrary `to:` paths | M2's `shared/` and the author's build step replace them. |
 | `build.hooks` | `plugins/<p>/hooks/hooks.json` replaces it (D4). |
 | Copying any linked vault file into `references/vault/` | M2 copies only files in `shared/`, at a fixed path. |
 | The vault-path call form | M2's `/[[<p>:<s>]]` replaces it. |
 | The mention form `[[skill]]`, and calls inside code | The syntax decides what a token is (D3). Code stays literal. |
 | `list` | `check --json` reports what a build sees. |
-| `unpublish` | M3's ledger deletes inside `publish`. |
+| `unpublish` | M3's ledger deletes inside `sync`. |
 | Root `skills/` and root `plugins/` vaults, flat notes, `SKILL.md` entries, optional plugin notes | One entry form and one layout (D6, section 3 rule 1). |
 | Loose files in a skill folder | Each folder has one job (section 3 rule 12). Adopt sorts them. |
 | Publish targets beyond the four harnesses, and aliases such as `claude-code` | No user beyond an example. They return only with one. |

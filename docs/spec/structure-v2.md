@@ -1510,8 +1510,8 @@ The layout is deliberately the recommended practice and nothing more. More
 flexible structures may come in a later version of this spec.
 
 These commands are out of v2 and may return in later milestones: `publish` to
-a skills folder, `harness install`, `update`, `uninstall`, `link` and
-`unlink`, `adopt`, `new`, `rename`, `move`, `build --watch`, and the other
+a skills folder (planned as `sync skills`), `harness install`, `update`,
+`uninstall`, `link` and `unlink`, `adopt`, `new`, `rename`, `move`, `build --watch`, and the other
 current commands (`list`, `status`, `delete`, `convert`, `author`,
 `unpublish`).
 
