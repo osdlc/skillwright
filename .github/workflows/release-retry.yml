@@ -1,0 +1,22 @@
+# Re-runs a release when GitHub cancelled one of its jobs because no runner was
+# free, which it does after half an hour to an hour, for macOS above all. Up to
+# 5 attempts; a failed test is not retried, and neither is a run that a person
+# or a newer push cancelled. The steps are in osdlc/osdlc's retry-no-runner.yml,
+# pinned to a commit.
+#
+# There is no `branches` filter: skillwright-release runs on a tag.
+name: release-retry
+
+on:
+  workflow_run:
+    workflows: [release-plz, skillwright-release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    permissions:
+      actions: write
+      checks: read
+    uses: osdlc/osdlc/.github/workflows/retry-no-runner.yml@ef2de689e27248ec6ddf3fc0791cc1e4fb415598 # osdlc/osdlc main
