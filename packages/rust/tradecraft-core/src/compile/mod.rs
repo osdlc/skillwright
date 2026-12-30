@@ -159,12 +159,48 @@ impl SkillIndex {
         }
     }
 
-    /// Every component named `name`, in path order.
-    pub(super) fn by_name(&self, name: &str) -> Vec<&SkillId> {
+    /// Every component a call's `target` names, in path order: `<s>` in any
+    /// plugin, or `<p>:<s>` in plugin `<p>` alone. A name holds no `:`, and is
+    /// unique in its plugin, so `<p>:<s>` names at most one.
+    pub(super) fn named(&self, target: &str) -> Vec<&SkillId> {
+        let (plugin, name) = match target.split_once(':') {
+            Some((plugin, name)) => (Some(plugin), name),
+            None => (None, target),
+        };
         self.by_path
             .values()
-            .filter(|skill| skill.name == name)
+            .filter(|skill| skill.name == name && plugin.is_none_or(|p| skill.plugin == p))
             .collect()
+    }
+
+    /// Every component whose note the path `target` ends at, in path order:
+    /// what a call that spells a path meant. A leading `./` or `../` and the
+    /// `.md` may be there or not.
+    pub(super) fn at_path(&self, target: &str) -> Vec<&SkillId> {
+        let tail: PathBuf = Path::new(target)
+            .components()
+            .filter(|part| matches!(part, std::path::Component::Normal(_)))
+            .collect();
+        if tail.as_os_str().is_empty() {
+            return Vec::new();
+        }
+        self.by_path
+            .values()
+            .filter(|skill| {
+                skill.entry_path.ends_with(&tail)
+                    || skill.entry_path.with_extension("").ends_with(&tail)
+            })
+            .collect()
+    }
+
+    /// The target to write in a call to `name` of `plugin`: `name`, or
+    /// `<plugin>:<name>` when another plugin has the name too.
+    pub(crate) fn call_target(&self, plugin: &str, name: &str) -> String {
+        if self.named(name).len() > 1 {
+            format!("{plugin}:{name}")
+        } else {
+            name.to_owned()
+        }
     }
 }
 
@@ -174,8 +210,8 @@ pub struct CallContext<'a> {
     /// The skills a body may name.
     pub skills: &'a SkillIndex,
     /// The call strings a body may not write by hand, each mapped to the
-    /// name to write as `/[[name]]` instead (spec section 4 rule 8). Empty
-    /// checks nothing.
+    /// target to write as `/[[target]]` instead (spec section 4 rule 8): a
+    /// name, or `<p>:<s>` for a name two plugins share. Empty checks nothing.
     pub hand_written: BTreeMap<String, String>,
 }
 
@@ -1325,6 +1361,7 @@ mod tests {
         assert!(err.contains("skill-call-ambiguous"), "{err}");
         assert!(err.contains("plugin `a`"), "{err}");
         assert!(err.contains("plugin `b`"), "{err}");
+        assert!(err.contains("write `/[[a:rev]]` or `/[[b:rev]]`"), "{err}");
     }
 
     #[test]

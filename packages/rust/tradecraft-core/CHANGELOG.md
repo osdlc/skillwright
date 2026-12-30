@@ -9,6 +9,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `/[[<p>:<s>]]` calls skill or command `<s>` of plugin `<p>`, for a name two plugins share.
 - A build or check can cover one plugin. `BuildScope::Plugin { marketplace, plugin }` loads and checks the plugin's whole marketplace, then compares and writes only its pack for each harness and its entry in each marketplace manifest. A `VaultRequest` spells it with the new `plugin` key. `BuildScope::new` and `BuildScope::plugin`, `LoadedVault::plugin`, and the tokens `refusal::UNKNOWN_PLUGIN` and `refusal::AMBIGUOUS_PLUGIN` are added.
 
 ### Breaking
@@ -22,6 +23,7 @@ API:
 
 ### Changed
 
+- The `skill-call-ambiguous` refusal gives the qualified call to each skill, and a `/[[call]]` that spells a path to a note is refused with the qualified call to write. The `literal-skill-call` refusal and the `link-not-call` warning give the qualified call when two plugins share the name.
 - `yaml-splice` reads every note, `skillwright.md` and embedded note, in place of `serde_yaml`. It is the reader `bump` edits with. An ordinary note reads as before. What changes:
   - An unquoted number that would ship as another value, such as `12e4567`, `0123` or `.nan`, is refused with a message that says to quote it. `12e4567` and `0123` were read as text, and `.nan` and `.inf` were dropped.
   - `0b11` is text and not a number.

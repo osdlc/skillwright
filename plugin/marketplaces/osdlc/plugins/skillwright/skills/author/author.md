@@ -74,6 +74,7 @@ The syntax decides what a token is. Each form, as you write it in a note:
 |---|---|---|
 | `/[[setup]]` | a call | writes the string that runs the skill on each harness, in backticks |
 | `/[[setup\|the setup skill]]` | a call with words | keeps the words and adds the call after them |
+| `/[[tools:setup]]` | a call to `setup` of plugin `tools` | same as `/[[setup]]`, for a name two plugins share |
 | `[[guide]]`, `[text](references/guide.md)` | a link | checks the target ships, rewrites the path |
 | `![[guide]]`, `![[guide#Usage]]` | an embed | inlines the note, or one section of it |
 | `![[run.sh]]` | an embed of a text file | inlines it as a fenced code block |
@@ -83,7 +84,8 @@ The syntax decides what a token is. Each form, as you write it in a note:
   on Cursor and `/skill:plugin-skill` on Pi. Write the call form, never one harness's string: a
   hand-written call string in prose is an error.
 - A call looks the name up among the skills and commands of the whole marketplace. A name no
-  plugin has, or two plugins share, is an error. A call cannot take a `#fragment`.
+  plugin has is an error. So is a bare name two plugins share: write `/[[plugin:skill]]`. A call
+  cannot take a path or a `#fragment`.
 - A plain `[[setup]]` to another skill is a file link to its `SKILL.md`, and warns: did you mean
   to call it? Use the `/` form to run a skill.
 - A name-only link looks first in the linking skill's own folder, then in the plugin's shared

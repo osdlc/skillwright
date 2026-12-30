@@ -9,6 +9,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `/[[plugin:skill]]` calls a skill or command by its plugin's name, so two plugins can have a skill of one name and both can be called. The error for a bare call to a shared name, and for a call written as a path, says which qualified call to write.
 - `build --plugin <p>` and `check --plugin <p>` build or check one plugin: its pack for each harness and its entry in each marketplace manifest. Every other pack and entry stays as it is. The whole marketplace is still checked. `bump --changed-since <ref|dir> --plugin <p>` looks at that plugin only. When several marketplaces hold the name, add `--marketplace <m>`.
 
 ### Breaking

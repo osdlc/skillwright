@@ -933,6 +933,138 @@ fn a_name_two_plugins_share_is_an_error_naming_both() {
     assert!(err.contains("`tools`"), "{err}");
 }
 
+/// `author` with `body`, and a skill `review` in both `tools` and `other`.
+fn with_shared_name(body: &str) -> MemVfs {
+    let vfs = vault(&[
+        (AUTHOR, &skill(body)),
+        ("skills/review/review.md", &skill("Review.")),
+    ]);
+    other_plugin(&vfs, "other", "review");
+    vfs
+}
+
+#[test]
+fn a_qualified_call_picks_the_plugin_in_each_harness() {
+    let vfs = with_shared_name("Run /[[other:review]], then /[[tools:review|ours]].");
+    build(&vfs).unwrap();
+    for ((harness, text), (theirs, ours)) in authors(&vfs).iter().zip([
+        ("/other:review", "/tools:review"),
+        ("$other:review", "$tools:review"),
+        ("/other-review", "/tools-review"),
+        ("/skill:other-review", "/skill:tools-review"),
+    ]) {
+        assert!(
+            text.contains(&format!("Run `{theirs}`, then ours (`{ours}`).")),
+            "{harness}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_qualified_call_works_for_a_name_one_plugin_has() {
+    let vfs = with_setup("Run /[[tools:setup]].");
+    build(&vfs).unwrap();
+    for ((harness, text), call) in authors(&vfs).iter().zip(SETUP_CALLS) {
+        assert!(
+            text.contains(&format!("Run `{call}`.")),
+            "{harness}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_qualified_call_follows_the_called_plugins_naming() {
+    let vfs = with_shared_name("Run /[[other:review]] and /[[tools:review]].");
+    plugin_note(&vfs, BARE);
+    build(&vfs).unwrap();
+    let cursor = author_in(&vfs, CURSOR, "author");
+    assert!(
+        cursor.contains("Run `/other-review` and `/review`."),
+        "{cursor}"
+    );
+}
+
+#[test]
+fn a_qualified_call_to_nothing_is_an_error() {
+    for call in [
+        "nope:review",
+        "other:setup",
+        "other:",
+        ":review",
+        "acme:other:review",
+    ] {
+        let vfs = with_shared_name(&format!("Run /[[{call}]]."));
+        let err = refusal(&vfs);
+        names(&err, AUTHOR, &format!("/[[{call}]]"), "rule 8");
+        assert!(err.contains("skill-call-unresolved"), "{err}");
+    }
+}
+
+#[test]
+fn a_qualified_call_with_a_fragment_or_to_an_agent_is_an_error() {
+    let vfs = with_shared_name("Run /[[other:review#Usage]].");
+    assert!(refusal(&vfs).contains("skill-call-fragment"));
+    let vfs = with_shared_name("Ask /[[tools:helper]].");
+    put(
+        &vfs,
+        &format!("{PLUGIN}/agents/helper/helper.md"),
+        &skill("Help."),
+    );
+    assert!(refusal(&vfs).contains("skill-call-not-shipped"));
+}
+
+#[test]
+fn a_shared_names_errors_and_warnings_give_the_qualified_call() {
+    let err = refusal(&with_shared_name("Run /[[review]]."));
+    assert!(
+        err.contains("write `/[[other:review]]` or `/[[tools:review]]`"),
+        "{err}"
+    );
+    let err = refusal(&with_shared_name("Run /other:review now."));
+    assert!(
+        err.contains("`/other:review`, write `/[[other:review]]`"),
+        "{err}"
+    );
+    let warnings = build(&with_shared_name("See [[review]].")).unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.detail.contains("Did you mean to call /[[tools:review]]?")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_path_call_is_an_error_giving_the_qualified_call() {
+    for path in [
+        "marketplaces/acme/plugins/other/skills/review/review",
+        "marketplaces/acme/plugins/other/skills/review/review.md",
+        "other/skills/review/review",
+        "../../../other/skills/review/review.md",
+    ] {
+        let err = refusal(&with_shared_name(&format!("Run /[[{path}]].")));
+        names(&err, AUTHOR, &format!("/[[{path}]]"), "rule 8");
+        assert!(err.contains("skill-call-unresolved"), "{err}");
+        assert!(err.contains("; write `/[[other:review]]` ("), "{err}");
+    }
+    // A path to no skill or command, or to an agent, has no call to give.
+    for path in [
+        "other/skills/nope/nope",
+        "agents/helper/helper",
+        "../..",
+        "/",
+    ] {
+        let vfs = with_shared_name(&format!("Run /[[{path}]]."));
+        put(
+            &vfs,
+            &format!("{PLUGIN}/agents/helper/helper.md"),
+            &skill("Help."),
+        );
+        let err = refusal(&vfs);
+        assert!(err.contains("names no skill or command"), "{err}");
+    }
+}
+
 #[test]
 fn a_name_only_another_marketplace_holds_is_an_error() {
     let vfs = vault(&[(AUTHOR, &skill("Run /[[review]]."))]);

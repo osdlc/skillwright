@@ -324,7 +324,7 @@ The syntax decides what a token is, not its target:
 
 | You write | It is | What the build does |
 |---|---|---|
-| `/[[x]]` | A call (rule 8) | Writes the harness's call string |
+| `/[[x]]`, `/[[p:x]]` | A call (rule 8) | Writes the harness's call string |
 | `![[x]]` | An embed (section 5) | Inlines the note, section or file |
 | `[[x]]`, `[text](relative/path.md)` | A link | Checks the target is in scope, rewrites the path |
 | `[text](https://…)`, `<https://…>`, `mailto:` and any other URL with a scheme | An external link | Ships as written, not checked |
@@ -508,7 +508,14 @@ marketplace (rule 8, decision D2).
    - The name is looked up among the marketplace's skills and commands
      (decision D2). A name found in no plugin of the marketplace is an error,
      even if another marketplace in the vault has it. A name two plugins
-     share is an error that names both plugins. Rename one to fix it.
+     share is an error that names both plugins and gives the qualified call
+     to each.
+   - A qualified call, `/[[tools:setup]]`, names the skill or command `setup`
+     of plugin `tools`, and renders as `/[[setup]]` would. It works whether or
+     not another plugin has the name. A plugin or name that is not there is an
+     error.
+   - A call takes a name, never a path. `/[[tools/skills/setup/setup]]` is an
+     error that gives the qualified call.
    - A call's result per target:
 
      | Call to | Claude Code | Codex, Cursor, Pi |
@@ -517,8 +524,9 @@ marketplace (rule 8, decision D2).
      | a command | `` `/tools:deploy` `` | an error: their packs contain no commands |
      | an agent | an error: no pack contains agents | an error |
    - A call string written by hand in prose is an error that says to write
-     `/[[setup]]`. One harness's form is wrong for the others. A string is
-     checked in these steps:
+     `/[[setup]]`, or `/[[tools:setup]]` when two plugins share the name. One
+     harness's form is wrong for the others. A string is checked in these
+     steps:
      1. Take the call forms of every harness being built, with that
         harness's naming in effect for the plugin. For a command, take only
         the forms of harnesses whose packs contain commands.
@@ -1307,8 +1315,8 @@ own root copies it there, for example in CI.
 
 **Decided.** A call looks across the whole marketplace. `/[[review]]` finds
 `review` in any plugin of the marketplace. A name two plugins share is an
-error that names both plugins; rename one. Links and embeds stay within the
-plugin and the marketplace's `shared/`.
+error that names both plugins; write `/[[<p>:<s>]]` to pick one. Links and
+embeds stay within the plugin and the marketplace's `shared/`.
 
 **Why.**
 
@@ -1317,6 +1325,8 @@ plugin and the marketplace's `shared/`.
   skill. An own-plugin scope could not express them.
 - The cost: a call can name a skill in a plugin the user did not install. The
   harness then reports an unknown command at run time.
+- `<p>:<s>` is how Claude Code writes the call, and it stays valid when a file
+  moves. A path form would not.
 
 ### D3. Calls and plain links to a skill
 
