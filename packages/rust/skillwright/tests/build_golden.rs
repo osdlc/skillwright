@@ -10,62 +10,45 @@ mod common;
 
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use common::{copy_tree, fixture, tree};
 use sha2::{Digest, Sha256};
+use tradecraft_core::{NativeVfs, VaultRequest, build_vault};
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
-}
-
-/// Every file under `root`, relative to it with `/` separators, sorted.
-fn files(root: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![PathBuf::new()];
-    while let Some(rel) = stack.pop() {
-        for entry in fs::read_dir(root.join(&rel)).unwrap() {
-            let entry = entry.unwrap();
-            let child = rel.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                stack.push(child);
-            } else {
-                out.push(child.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
-/// A recursive copy. `fs::copy` keeps each file's permissions.
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
-/// `vault`'s build output as a `path  sha256` listing: a copy of the fixture
-/// built in a temporary folder, every file under its `dist/`.
-fn listing(vault: &str) -> String {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join(vault);
-    copy_tree(&fixtures().join(vault), &root);
-    let run = common::run(&["build", "--yes", "--quiet"], &root);
-    assert_eq!(run.code, 0, "{vault}: {}", run.stderr);
-    let dist = root.join("dist");
+/// Every file under `root` as a sorted `path  sha256` listing.
+fn listing(root: &Path) -> String {
+    // By the written path, so the order is the same on every system.
+    let mut files: Vec<(String, _)> = tree(root)
+        .into_iter()
+        .map(|file| (file.to_string_lossy().replace('\\', "/"), root.join(file)))
+        .collect();
+    files.sort();
     let mut text = String::new();
-    for file in files(&dist) {
-        let hash = Sha256::digest(fs::read(dist.join(&file)).unwrap());
+    for (file, path) in files {
+        let hash = Sha256::digest(fs::read(path).unwrap());
         writeln!(text, "{file}  {hash:x}").unwrap();
     }
     text
+}
+
+/// The files under `root` with an execute bit. Windows has none.
+fn executables(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = tree(root);
+    files.retain(|file| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = fs::metadata(root.join(file)).unwrap();
+            meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = file;
+            false
+        }
+    });
+    files
 }
 
 #[test]
@@ -76,7 +59,12 @@ fn every_harness_builds_the_committed_tree() {
         ("vault", &["studio"][..]),
         ("identity-vault", &["guild"][..]),
     ] {
-        let generated = listing(vault);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(vault);
+        copy_tree(&fixture(vault), &root);
+        let run = common::run(&["build", "--yes", "--quiet"], &root);
+        assert_eq!(run.code, 0, "{vault}: {}", run.stderr);
+        let generated = listing(&root.join("dist"));
         for market in markets {
             for root in [".claude-plugin/", ".agents/", ".cursor-plugin/", ".pi/"] {
                 assert!(
@@ -85,7 +73,7 @@ fn every_harness_builds_the_committed_tree() {
                 );
             }
         }
-        let golden = fixtures().join(format!("golden/{vault}.txt"));
+        let golden = fixture("golden").join(format!("{vault}.txt"));
         if bless {
             fs::create_dir_all(golden.parent().unwrap()).unwrap();
             fs::write(&golden, &generated).unwrap();
@@ -96,5 +84,28 @@ fn every_harness_builds_the_committed_tree() {
             "{vault}'s build drifted from {}; see this test's module doc.\n{generated}",
             golden.display()
         );
+    }
+}
+
+/// The CLI and a host that calls the core itself agree on what a build of one
+/// marketplace means: the same files, bytes and execute bits.
+#[test]
+fn the_cli_and_a_host_request_render_identical_trees() {
+    let dir = tempfile::tempdir().unwrap();
+    let [cli, host] = ["cli", "host"].map(|side| {
+        let root = dir.path().join(side);
+        copy_tree(&fixture("freeform-vault"), &root);
+        root
+    });
+    let run = common::run(&["build", "--marketplace", "acme", "--yes"], &cli);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(!cli.join("dist/labs").exists());
+    build_vault(&NativeVfs, &VaultRequest::for_marketplace(&host, "acme")).unwrap();
+
+    let [cli, host] = [cli, host].map(|root| root.join("dist/acme"));
+    assert_eq!(listing(&cli), listing(&host));
+    assert_eq!(executables(&cli), executables(&host));
+    if cfg!(unix) {
+        assert!(!executables(&cli).is_empty(), "the fixture ships a script");
     }
 }

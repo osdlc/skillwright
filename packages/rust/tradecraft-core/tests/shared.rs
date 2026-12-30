@@ -3,8 +3,11 @@
 //! uses it. Every vault has marketplace `acme` and plugins `craft` and `sdlc`,
 //! each with one skill.
 
+mod common;
+
 use std::path::Path;
 
+use common::{exists, put, read, skill as note};
 use tradecraft_core::{CoreError, ExportMode, MemVfs, VaultReport, VaultRequest, Vfs, build_vault};
 
 /// Each harness's name and packs folder.
@@ -20,16 +23,6 @@ const CURSOR: &str = PACKS[2].1;
 
 const RULE: &str = "---\ntitle: Attribution\n---\n# Attribution\n\nIntro.\n\n## Rule\n\nSign \
                     your work.\n";
-
-fn put(vfs: &MemVfs, rel: &str, text: &str) {
-    let path = Path::new("/v").join(rel);
-    vfs.create_dir_all(path.parent().unwrap()).unwrap();
-    vfs.write_file(&path, text.as_bytes()).unwrap();
-}
-
-fn note(body: &str) -> String {
-    format!("---\ndescription: Use it.\n---\n\n{body}\n")
-}
 
 /// A vault whose skill `craft/commit` holds `craft` and `sdlc/task` holds
 /// `sdlc`, plus `files` under the marketplace folder.
@@ -76,14 +69,6 @@ fn holds(message: &str, parts: &[&str]) {
     for part in parts {
         assert!(message.contains(part), "no `{part}`: {message}");
     }
-}
-
-fn read(vfs: &dyn Vfs, rel: &str) -> String {
-    String::from_utf8(vfs.read_file(&Path::new("/v").join(rel)).unwrap()).unwrap()
-}
-
-fn exists(vfs: &dyn Vfs, rel: &str) -> bool {
-    vfs.exists(&Path::new("/v").join(rel))
 }
 
 #[test]

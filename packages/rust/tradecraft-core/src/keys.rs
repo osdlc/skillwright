@@ -220,9 +220,77 @@ pub const NAME_KEY: &str = "name";
 /// Why a [`Shape::Refused`] key is refused: what a refusal of `name` says.
 pub const NAME_REFUSAL: &str = "the folder's name is the note's name; delete it";
 
-/// Removed harness block keys. A block holding one is refused wherever it is:
-/// each harness's packs folder is fixed.
-pub const REFUSED_BLOCK_KEYS: &[&str] = &["packs"];
+/// A place a frontmatter key can sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPlace {
+    /// The top level of `skillwright.md`.
+    RootFile,
+    /// The `build:` block of `skillwright.md`.
+    Build,
+    /// The top level of a note.
+    Note,
+    /// A harness block, in `skillwright.md` or on a note.
+    HarnessBlock,
+}
+
+/// A key skillwright once read. It is refused by name where it was read, not
+/// warned about as unknown.
+#[derive(Debug, Clone, Copy)]
+pub struct RemovedKey {
+    /// The bare spelling.
+    pub key: &'static str,
+    /// Where it is refused.
+    pub places: &'static [KeyPlace],
+    /// What a refusal tells the author to do.
+    pub fix: &'static str,
+}
+
+/// What a refusal of `packs` in a harness block says.
+pub(crate) const PACKS_FIX: &str = "each harness's packs folder is fixed; delete it";
+
+const fn removed_from_build(key: &'static str) -> RemovedKey {
+    RemovedKey {
+        key,
+        places: &[KeyPlace::Build],
+        fix: "delete it",
+    }
+}
+
+/// Every removed key.
+pub const REMOVED_KEYS: &[RemovedKey] = &[
+    RemovedKey {
+        key: "workspace",
+        places: &[KeyPlace::RootFile],
+        fix: "delete it",
+    },
+    RemovedKey {
+        key: "targets",
+        places: &[KeyPlace::RootFile, KeyPlace::Note],
+        fix: "the harnesses built are picked per run, with `build.harnesses` in \
+              skillwright.md or `--harness`; delete it",
+    },
+    RemovedKey {
+        key: "packs",
+        places: &[KeyPlace::HarnessBlock],
+        fix: PACKS_FIX,
+    },
+    removed_from_build("destinations"),
+    removed_from_build("scan_locations"),
+    removed_from_build("out"),
+    removed_from_build("patterns"),
+    removed_from_build("exclude"),
+    removed_from_build("namespace"),
+    removed_from_build("assets"),
+    removed_from_build("launcher_path"),
+    removed_from_build("hooks"),
+];
+
+/// The [`REMOVED_KEYS`] row that refuses `key` in `place`.
+pub fn removed_key(place: KeyPlace, key: &str) -> Option<&'static RemovedKey> {
+    REMOVED_KEYS
+        .iter()
+        .find(|removed| removed.key == key && removed.places.contains(&place))
+}
 
 /// `<harness>.name` for each harness block in `fields` that sets `name`.
 pub(crate) fn named_blocks(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
@@ -249,7 +317,7 @@ pub(crate) fn refused_block_keys(
         .filter(|(harness, _)| Harness::from_name(harness).is_some())
         .flat_map(|(harness, block)| {
             let keys = block.as_object().into_iter().flat_map(|block| block.keys());
-            keys.filter(|key| REFUSED_BLOCK_KEYS.contains(&key.as_str()))
+            keys.filter(|key| removed_key(KeyPlace::HarnessBlock, key).is_some())
                 .map(move |key| format!("{harness}.{key}"))
         })
         .collect()

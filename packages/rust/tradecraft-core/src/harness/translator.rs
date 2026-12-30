@@ -21,6 +21,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use yaml_splice::render::{EmitOptions, render_value};
+
 use super::manifest::{
     claude_marketplace_manifest, codex_marketplace_manifest, cursor_marketplace_manifest,
     render_plugin_manifest,
@@ -463,7 +465,8 @@ impl Translator {
         if fields.is_empty() {
             return Ok(None);
         }
-        let yaml = serde_yaml::to_string(&fields).map_err(|err| {
+        let fields = serde_json::Value::Object(fields);
+        let yaml = render_value(&(&fields).into(), EmitOptions::line_width_0()).map_err(|err| {
             CoreError::Projection(format!(
                 "{}: {}: {err}",
                 projection.content.name, sidecar.path

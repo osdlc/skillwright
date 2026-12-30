@@ -71,6 +71,7 @@ pub mod refusal;
 pub mod settings;
 mod text;
 pub mod vfs;
+mod yaml;
 
 pub use agent_adapt::diagnostic::{Diagnostic, DiagnosticCode, DiagnosticScope, Severity};
 pub use compile::{CallContext, SkillIndex};

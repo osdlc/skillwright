@@ -132,21 +132,34 @@ In:
 9. **typed-git verbs.** Move bump's git plumbing to typed-git. `bump
    --changed-since` reuses the run's scan ([#141](https://github.com/osdlc/skillwright/issues/141), done).
    About -400.
-10. **markdown-link moves.** [#155](https://github.com/osdlc/skillwright/pull/155),
+10. **markdown-link moves** (partly done, see [What is left](#what-is-left)). [#155](https://github.com/osdlc/skillwright/pull/155),
     [osdlc/osdlc#649](https://github.com/osdlc/osdlc/pull/649) and
     [osdlc/osdlc#651](https://github.com/osdlc/osdlc/pull/651) are merged, and
     markdown-link 0.11.0 carries both osdlc PRs. Move to it. Then delete
     `code_regions`, `opens_markdown_link`, `is_blank_line`,
     `written_destination` (these four are done) and most of `markdown_destinations`. Use
-    `relative_link` in place of `markdown_at` and `relative_path`. Use
+    `relative_link` for a link's path (done). Use
     vfs-walk for the output scan. Drop markdown-contract. About -380.
 11. **One frontmatter reader.** Drop serde_yaml. One removed-key table. Use
-    agent-adapt's slug rules. About -315.
+    agent-adapt's slug rules. About -315. Done, over yaml-splice.
 12. **Test consolidation.** Shared helper modules, one fixture vault, the
-    parity test folded into the golden test. About -550.
+    parity test folded into the golden test. About -550. Done, except that
+    the fixture vaults stay apart: each pins a different case.
 
-Steps 1 to 8 are in skillwright only. Steps 9 to 11 wait on library releases.
+Steps 1 to 8 are in skillwright only. Steps 9 to 11 waited on library
+releases, and step 10 still does.
 Step 12 can land any time after steps 5 and 6.
+
+#### What is left
+
+Only step 10. Each part waits for an osdlc/osdlc release. None was on
+osdlc/osdlc's `main` on 2026-12-27.
+
+| Library change | What it removes here |
+|---|---|
+| markdown-link: `select` moved in from markdown-contract | The markdown-contract dependency, and with it the last `serde_yaml` in the build |
+| markdown-link: reference definitions as a `BodyLinkKind`, and the comment ranges it finds | Most of `markdown_destinations`, and `comment_ranges` |
+| vfs-walk: `WalkOptions::empty_dirs` | `walk_output` |
 
 The line counts are estimates. Steps 1 to 8 measured about -780 in their PRs,
 [#159](https://github.com/osdlc/skillwright/pull/159) to
@@ -176,21 +189,23 @@ The TS types are regenerated for each.
 ### Acceptance criteria
 
 - [x] [#155](https://github.com/osdlc/skillwright/pull/155) is merged.
-- [ ] A lockfile-free `cargo tree -d` in CI shows one markdown-link.
-- [ ] Every osdlc pin is at its crates.io release.
-- [ ] Each of the 12 steps above has landed, each PR passing the v2 gates.
-- [ ] One CLI `build` walks the vault once.
-- [ ] Harness names are a `Harness` enum everywhere, including the wasm wire.
-- [ ] No refusal token is a string literal outside the `refusal` module, and a
-      test checks each token is documented.
+- [x] CI resolves one markdown-link without the lockfile.
+- [x] Every osdlc pin is at its crates.io release.
+- [ ] Each of the 12 steps above has landed, each PR passing the v2 gates. All
+      but step 10.
+- [x] One CLI `build` walks the vault once.
+- [x] Harness names are a `Harness` enum everywhere, including the wasm wire.
+- [x] No refusal token is a string literal outside the `refusal` module, and
+      each token is documented. The `missing_docs` lint checks that, and a test
+      checks that each token is distinct and used.
 - [ ] serde_yaml, markdown-contract and unicode-normalization are gone from
-      every `Cargo.toml`.
-- [ ] bump has no hand-built git argv.
-- [ ] [#46](https://github.com/osdlc/skillwright/issues/46),
+      every `Cargo.toml`. Only markdown-contract is left.
+- [x] bump has no hand-built git argv.
+- [x] [#46](https://github.com/osdlc/skillwright/issues/46),
       [#47](https://github.com/osdlc/skillwright/issues/47),
       [#50](https://github.com/osdlc/skillwright/issues/50) and
       [#141](https://github.com/osdlc/skillwright/issues/141) are closed.
-- [ ] The README points at osdlc/osdlc's
+- [x] The README points at osdlc/osdlc's
       `docs/planning/markdown/ecosystem-plan.md` (ecosystem plan task 19).
 
 ### Owner questions
