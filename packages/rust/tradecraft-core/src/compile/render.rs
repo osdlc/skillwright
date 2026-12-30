@@ -367,8 +367,9 @@ impl<'a> Renderer<'a> {
             Some("its `---` block never closes".to_owned())
         } else {
             split.yaml.and_then(|yaml| {
-                serde_yaml::from_str::<serde_yaml::Value>(yaml)
+                crate::yaml::parse(yaml)
                     .err()
+                    .filter(|err| err.malformed)
                     .map(|err| format!("it is not YAML: {err}"))
             })
         };

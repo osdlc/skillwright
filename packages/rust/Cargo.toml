@@ -41,9 +41,6 @@ quote = "1.0.40"
 serde = { version = "1.0.220", features = ["derive"] }
 # 1.0.127 is the floor markdown-contract 0.10.3 sets.
 serde_json = "1.0.127"
-# 0.9.20 is the floor markdown-contract 0.10.3 sets; 0.9.4 was the first
-# serde_yaml that rejects a duplicate mapping key.
-serde_yaml = "0.9.20"
 sha2 = "0.10"
 # `full` for function bodies, `extra-traits` for `Debug` on `syn::Type`.
 syn = { version = "2.0.100", features = ["full", "extra-traits"] }

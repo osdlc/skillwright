@@ -1,21 +1,14 @@
 //! The frontmatter surface end to end: bare keys, unknown keys, harness
 //! blocks, links and inheritance, read from the bytes a build writes.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
+use common::{export, text_at};
 use tradecraft_core::{
     BuildScope, ExportReport, MemVfs, UNKNOWN_KEY_REASON, VaultRequest, Vfs, parse_root_file,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const ROOT: &str = "/vault/skillwright.md";
 const HOUSE: &str = "/vault/marketplaces/house";
@@ -29,10 +22,6 @@ const CLAUDE_REVIEW: &str = "/vault/dist/house/.claude-plugin/packs/tools/skills
 
 fn write(vfs: &MemVfs, path: &str, content: &str) {
     vfs.insert(path, content).unwrap();
-}
-
-fn text_at(vfs: &dyn Vfs, path: &str) -> String {
-    String::from_utf8(vfs.read_file(Path::new(path)).unwrap()).unwrap()
 }
 
 fn json_at(vfs: &dyn Vfs, path: &str) -> serde_json::Value {

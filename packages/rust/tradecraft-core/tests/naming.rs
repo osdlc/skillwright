@@ -1,20 +1,12 @@
 //! Skill names on Cursor and Pi (spec section 8 rule 6), for the `tools`
 //! plugin's `review` skill, built through the core's public API.
 
-use std::collections::BTreeSet;
+mod common;
+
 use std::path::Path;
 
-use tradecraft_core::{BuildScope, CoreError, MemVfs, VaultRequest, Vfs, load_vault};
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
+use common::{build_for, put, read};
+use tradecraft_core::{CoreError, MemVfs, Vfs};
 
 const SKILL: &str = "---\ndescription: Use it.\n---\n\nBody.\n";
 
@@ -25,12 +17,6 @@ const PACKS: [(&str, &str); 4] = [
     ("cursor", "dist/acme/.cursor-plugin/packs"),
     ("pi", "dist/acme/.pi/packs"),
 ];
-
-fn put(vfs: &MemVfs, rel: &str, text: &str) {
-    let path = Path::new("/v").join(rel);
-    vfs.create_dir_all(path.parent().unwrap()).unwrap();
-    vfs.write_file(&path, text.as_bytes()).unwrap();
-}
 
 /// A vault at `/v` with marketplace `acme` (its note's frontmatter body is
 /// `market`) and no plugins.
@@ -65,30 +51,12 @@ fn tools(market: &str, note: &str) -> MemVfs {
     vfs
 }
 
-/// Builds every harness, or only `harnesses` when given.
-fn build_for(vfs: &dyn Vfs, harnesses: &[&str]) -> Result<(), CoreError> {
-    let loaded = load_vault(vfs, Path::new("/v"), &BuildScope::Vault)?;
-    let mut request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
-    if !harnesses.is_empty() {
-        request.options.harnesses = harnesses
-            .iter()
-            .map(|h| (*h).to_owned())
-            .collect::<BTreeSet<_>>();
-    }
-    export(vfs, &request).map(|_| ())
-}
-
 fn build(vfs: &dyn Vfs) -> Result<(), CoreError> {
-    build_for(vfs, &[])
+    build_for(vfs, &[]).map(|_| ())
 }
 
 fn pack(harness: &str) -> &'static str {
     PACKS.iter().find(|(h, _)| *h == harness).unwrap().1
-}
-
-fn read(vfs: &dyn Vfs, rel: &str) -> String {
-    String::from_utf8(vfs.read_file(&Path::new("/v").join(rel)).unwrap())
-        .unwrap_or_else(|_| panic!("{rel} is not UTF-8"))
 }
 
 /// Asserts the skill of `plugin` lands at `skills/<folder>/SKILL.md` on
