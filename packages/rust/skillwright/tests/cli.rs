@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Run, run, vault_str};
+use common::{Run, copy_tree, fixture as fixture_dir, run, tree, vault_str};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,31 +59,12 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
     fixture_with("---\n---\n")
 }
 
-/// A recursive copy. `fs::copy` keeps each file's permissions.
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
 /// A copy of the fixture vault `name` in a temporary folder, since a build
 /// writes into the vault's `dist/`.
 fn copied(name: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let vault = dir.path().join(name);
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
-        &vault,
-    );
+    copy_tree(&fixture_dir(name), &vault);
     (dir, vault)
 }
 
@@ -91,25 +72,6 @@ fn copied(name: &str) -> (tempfile::TempDir, PathBuf) {
 /// skill.
 fn donor() -> (tempfile::TempDir, PathBuf) {
     copied("agent-skills-vault")
-}
-
-/// Every file under `root`, relative to it, sorted.
-fn tree(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![PathBuf::new()];
-    while let Some(rel) = stack.pop() {
-        for entry in fs::read_dir(root.join(&rel)).unwrap() {
-            let entry = entry.unwrap();
-            let child = rel.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                stack.push(child);
-            } else {
-                out.push(child);
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 /// The section 11 report's expected layout is printed.
@@ -769,6 +731,51 @@ fn json_over_several_marketplaces_is_one_document() {
             .contains("broken.md"),
         "{document}"
     );
+}
+
+/// `build --plugin` writes one plugin and `check --plugin` looks at one. A
+/// name two marketplaces hold needs `--marketplace`.
+#[test]
+fn plugin_builds_and_checks_one_plugin() {
+    let (_dir, vault) = fixture();
+    for (rel, text) in plugin_files("acme", "extra") {
+        write_all(&vault, &[(&rel, &text)]);
+    }
+    let built = run(&["build", "--plugin", "tools", "--yes"], &vault);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    assert!(built.stdout.contains("claude/tools"), "{}", built.stdout);
+    assert!(!built.stdout.contains("extra"), "{}", built.stdout);
+    let packs = vault.join("dist/acme/.claude-plugin/packs");
+    assert!(packs.join("tools").is_dir());
+    assert!(!packs.join("extra").exists());
+
+    let own = run(&["check", "--plugin", "tools"], &vault);
+    assert_eq!(own.code, 0, "{}", own.stderr);
+    let other = run(&["check", "--plugin", "extra"], &vault);
+    assert_eq!(other.code, 1, "{}", other.stderr);
+    assert_eq!(run(&["check"], &vault).code, 1);
+
+    let unknown = run(&["check", "--plugin", "nope"], &vault);
+    assert_eq!(unknown.code, 2, "{}", unknown.stderr);
+    assert!(
+        unknown.stderr.contains("unknown-plugin") && unknown.stderr.contains("`extra`, `tools`"),
+        "{}",
+        unknown.stderr
+    );
+}
+
+#[test]
+fn a_plugin_two_marketplaces_hold_needs_marketplace() {
+    let (_dir, vault) = two_marketplaces();
+    let both = run(&["build", "--plugin", "p", "--yes"], &vault);
+    assert_eq!(both.code, 2, "{}", both.stderr);
+    assert!(both.stderr.contains("ambiguous-plugin"), "{}", both.stderr);
+    assert!(!vault.join("dist").exists());
+    let argv = ["build", "--plugin", "p", "--marketplace", "b", "--yes"];
+    let one = run(&argv, &vault);
+    assert_eq!(one.code, 0, "{}", one.stderr);
+    assert!(vault.join("dist/b/.claude-plugin/packs/p").is_dir());
+    assert!(!vault.join("dist/a").exists());
 }
 
 #[test]

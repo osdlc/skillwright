@@ -2,22 +2,15 @@
 //! versions (spec section 7 and section 8 rules 1-4), at the core's public
 //! API.
 
+mod common;
+
 use std::path::Path;
 
+use common::{export, yaml};
 use serde_json::Value;
 use tradecraft_core::{
     BuildScope, DiscoveryWarning, Harness, MemVfs, VaultRequest, Vfs, load_vault,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const ROOT: &str = "skillwright.md";
 const MARKET: &str = "marketplaces/acme/acme.md";
@@ -120,7 +113,7 @@ fn skill_front(vfs: &MemVfs, harness: &str) -> Value {
         .and_then(|rest| rest.split_once("\n---\n"))
         .map(|(front, _)| front)
         .unwrap();
-    serde_yaml::from_str(front).unwrap()
+    yaml(front)
 }
 
 /// One inherited key: the levels that accept it, the line that sets it to the
@@ -539,13 +532,12 @@ fn a_plugin_s_block_keys_reach_its_commands() {
         .unwrap();
     build(&vfs);
     let text = read(&vfs, ".claude-plugin/packs/tools/commands/deploy.md").unwrap();
-    let front: Value = serde_yaml::from_str(
+    let front = yaml(
         text.strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
             .unwrap()
             .0,
-    )
-    .unwrap();
+    );
     assert_eq!(str_at(&front, "/model"), "m1", "{text}");
     assert_eq!(str_at(&front, "/context"), "fork", "{text}");
     assert!(front.get("author").is_none(), "{text}");
@@ -609,7 +601,7 @@ fn a_skill_s_codex_metadata_goes_to_its_own_file() {
     )]);
     let warnings = build(&vfs);
     assert!(warnings.is_empty(), "{warnings:?}");
-    let sidecar: Value = serde_yaml::from_str(&read(&vfs, OPENAI_YAML).unwrap()).unwrap();
+    let sidecar: Value = yaml(&read(&vfs, OPENAI_YAML).unwrap());
     assert_eq!(
         sidecar,
         serde_json::json!({
@@ -632,6 +624,22 @@ fn a_skill_s_codex_metadata_goes_to_its_own_file() {
         let path = skill_file(harness).replace("SKILL.md", "agents/openai.yaml");
         assert!(read(&vfs, &path).is_none(), "{path}");
     }
+}
+
+/// A prompt of several lines keeps each line, however long.
+#[test]
+fn a_long_codex_prompt_is_written_as_it_is() {
+    let long = "word ".repeat(40);
+    let vfs = vault(&[(
+        SKILL,
+        &format!("codex:\n  interface:\n    default_prompt: |\n      {long}end.\n      Stop."),
+    )]);
+    build(&vfs);
+    let sidecar = yaml(&read(&vfs, OPENAI_YAML).unwrap());
+    assert_eq!(
+        str_at(&sidecar, "/interface/default_prompt"),
+        format!("{long}end.\nStop.\n")
+    );
 }
 
 /// Section 7 rule 4: a plugin's or marketplace's `interface` and `policy` are

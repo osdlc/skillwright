@@ -11,7 +11,7 @@
 //! | Export | Core entry point | The verbs over it |
 //! |---|---|---|
 //! | `discoverComponents` | `discover::discover_components` | the vault scan every other verb needs |
-//! | `buildVault` | `export::build_vault` | `build` and `check` of every marketplace, through `mode` |
+//! | `buildVault` | `export::build_vault` | `build` and `check` of every marketplace, or of the marketplace or plugin named, through `mode` |
 //! | `loadMarketplace` | `model::load::load`, through `wire::marketplace` | any host that wants the structure rather than files |
 //! | `knownTargets` | `harness::KNOWN_TARGETS` | every verb that takes a harness name |
 //! | `parseRootFile` | `settings::parse_root_file` | a host reading `skillwright.md` |
@@ -150,7 +150,7 @@ pub fn discover_components(vfs: JsValue, request_json: &str) -> Result<String, J
 // --- the marketplace ---------------------------------------------------------
 
 /// Build or check every marketplace of the vault, or the one the request's
-/// `marketplace` names, each into its `<vault_root>/dist/<m>/`.
+/// `marketplace` names, or the one plugin its `plugin` names, each into its `<vault_root>/dist/<m>/`.
 ///
 /// `vfs` is the host's filesystem object; `request_json` is a serialized
 /// `VaultRequest`. Returns a serialized `VaultReport`: one `ExportReport` per

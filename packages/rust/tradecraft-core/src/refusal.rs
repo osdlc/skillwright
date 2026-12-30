@@ -33,6 +33,8 @@ impl fmt::Display for Token {
 
 /// A load of a vault with several marketplaces names none.
 pub const AMBIGUOUS_MARKETPLACE: Token = Token("ambiguous-marketplace");
+/// A run names a plugin that several marketplaces hold, and no marketplace.
+pub const AMBIGUOUS_PLUGIN: Token = Token("ambiguous-plugin");
 /// A note or a hooks file writes `${CLAUDE_PLUGIN_ROOT}`, which is Claude Code's own.
 pub const CLAUDE_PLUGIN_ROOT: Token = Token("claude-plugin-root");
 /// `compare_with` on a build, or on a request for several marketplaces.
@@ -119,6 +121,8 @@ pub const UNKNOWN_HOOK_PLACEHOLDER: Token = Token("unknown-hook-placeholder");
 pub const UNKNOWN_MARKETPLACE: Token = Token("unknown-marketplace");
 /// A plugin's `naming` is not `bare` or `prefixed`.
 pub const UNKNOWN_NAMING: Token = Token("unknown-naming");
+/// A plugin no marketplace the run covers holds.
+pub const UNKNOWN_PLUGIN: Token = Token("unknown-plugin");
 /// A note that cannot be read: not UTF-8, frontmatter that will not parse, or
 /// a value the Agent Skills spec does not admit.
 pub const UNREADABLE_NOTE: Token = Token("unreadable-note");

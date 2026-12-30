@@ -782,6 +782,25 @@ mod tests {
         assert!(err.contains("two public types are named `Dup`"), "{err}");
     }
 
+    /// A flattened `from` type splices the fields of its wire type.
+    #[test]
+    fn a_flattened_from_type_splices_its_wire_type() {
+        let types = collect(&[
+            (
+                "a.rs",
+                "pub struct Report { #[serde(flatten)] pub scope: Scope }",
+            ),
+            (
+                "b.rs",
+                r#"#[serde(from = "Keys", into = "Keys")] pub enum Scope { Vault }"#,
+            ),
+            ("c.rs", "pub struct Keys { pub plugin: String }"),
+        ]);
+        let emitted = emit_response(types, "Report").unwrap();
+        assert!(emitted.contains("plugin: string"), "{emitted}");
+        assert!(!emitted.contains("Scope"), "{emitted}");
+    }
+
     /// A `from` type is spelled as its wire type only when `into` names the
     /// same type.
     #[test]

@@ -217,8 +217,12 @@ enum Flattened<'a> {
 
 /// What a `#[serde(flatten)]` field splices in, resolved against the model.
 fn flattened<'a>(model: &'a Model, field: &Field) -> Result<Flattened<'a>, Error> {
-    let (name, _) = path_parts(&field.ty)
-        .ok_or_else(|| format!("the flattened field `{}` is not a named type", field.name))?;
+    let unnamed = || format!("the flattened field `{}` is not a named type", field.name);
+    let (mut name, _) = path_parts(&field.ty).ok_or_else(unnamed)?;
+    // A `from` type splices the fields of the type it crosses the wire as.
+    if let Some(wire) = wire_type(model, &name)? {
+        name = path_parts(&wire).ok_or_else(unnamed)?.0;
+    }
     let def = model.types.get(&name);
     if let Some(reason) = def.and_then(unsupported) {
         return Err(format!(

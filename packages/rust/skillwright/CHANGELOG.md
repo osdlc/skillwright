@@ -10,6 +10,21 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `/[[plugin:skill]]` calls a skill or command by its plugin's name, so two plugins can have a skill of one name and both can be called. The error for a bare call to a shared name, and for a call written as a path, says which qualified call to write.
+- `build --plugin <p>` and `check --plugin <p>` build or check one plugin: its pack for each harness and its entry in each marketplace manifest. Every other pack and entry stays as it is. The whole marketplace is still checked. `bump --changed-since <ref|dir> --plugin <p>` looks at that plugin only. When several marketplaces hold the name, add `--marketplace <m>`.
+
+### Breaking
+
+API:
+
+- `resolve::resolve_at` takes a `&BuildScope` in place of a marketplace name, and `RunFlags` has a `plugin` field.
+
+### Changed
+
+- Notes and `skillwright.md` are read by the YAML reader `bump` edits with. An ordinary note reads as before. An unquoted number that would ship as another value, such as `12e4567` or `0123`, is refused with a message that says to quote it. The tradecraft-core changelog lists every difference.
+
+### Fixed
+
+- A link to a file whose path has parentheses that do not balance, such as `1) intro.md`, no longer ends early.
 
 ## [0.13.0](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.13.0) - 2026-12-25
 

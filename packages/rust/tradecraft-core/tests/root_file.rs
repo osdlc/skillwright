@@ -2,21 +2,14 @@
 //! `targets` keys and the four harness names (spec sections 2, 3 rule 4, 6 and 9 rule 12, and
 //! section 11 cases 2 and 7), at the core's public API.
 
+mod common;
+
 use std::path::Path;
 
+use common::export;
 use tradecraft_core::{
     BuildScope, MemVfs, VaultRequest, Vfs, load_vault, parse_root_file, read_layout,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const SKILL: &str = "---\ndescription: Use it.\n---\n\nBody.\n";
 

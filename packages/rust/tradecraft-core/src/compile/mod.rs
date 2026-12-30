@@ -1133,6 +1133,17 @@ mod tests {
         );
     }
 
+    /// Frontmatter the reader cannot hold cannot be checked, so a `[[` in it
+    /// is refused rather than shipped unseen.
+    #[test]
+    fn brackets_in_frontmatter_that_cannot_be_held_are_refused() {
+        let err = compile_with_frontmatter("title: {{title}}\nrelated: \"[[Blocks]]\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot be checked for links"), "{err}");
+        assert!(compile_with_frontmatter("title: {{title}}").is_ok());
+    }
+
     #[test]
     fn a_wikilink_in_resource_frontmatter_fails_validation() {
         // The transform never touches frontmatter, so a link there would ship

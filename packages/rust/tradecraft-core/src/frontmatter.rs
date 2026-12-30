@@ -37,6 +37,7 @@ use serde_json::{Map, Value};
 
 use crate::error::CoreError;
 use crate::harness::Harness;
+use crate::keys::{KeyPlace, PACKS_FIX, removed_key};
 use crate::refusal;
 
 /// Which kind of unit a note is: what the folder it sits in names.
@@ -465,16 +466,14 @@ fn refuse_keys(
             format!("`{key}` is refused: {}", crate::keys::NAME_REFUSAL),
         ));
     }
-    if fields.contains_key(crate::settings::TARGETS_KEY)
-        || ours.contains_key(crate::settings::TARGETS_KEY)
+    if let Some(removed) = fields
+        .keys()
+        .chain(ours.keys())
+        .find_map(|key| removed_key(KeyPlace::Note, key))
     {
         return Err(CoreError::wrong_kind(
             path,
-            format!(
-                "`{}` is a removed key: {}",
-                crate::settings::TARGETS_KEY,
-                crate::settings::TARGETS_REFUSAL
-            ),
+            format!("`{}` is a removed key: {}", removed.key, removed.fix),
         ));
     }
     let mut named = crate::keys::named_blocks(ours);
@@ -494,11 +493,7 @@ fn refuse_keys(
     if !removed.is_empty() {
         return Err(CoreError::wrong_kind(
             path,
-            format!(
-                "`{}` is a removed key: {}",
-                removed.join("`, `"),
-                crate::settings::PACKS_REFUSAL
-            ),
+            format!("`{}` is a removed key: {}", removed.join("`, `"), PACKS_FIX),
         ));
     }
     if matches!(
@@ -715,7 +710,7 @@ fn take_entry_string(
 fn validate_arguments(arguments: &[Argument], key: &str, path: &Path) -> Result<(), CoreError> {
     let mut seen = std::collections::HashSet::new();
     for arg in arguments {
-        if !is_slug(&arg.name) {
+        if !crate::discover::is_slug(&arg.name) {
             return Err(CoreError::refused_at(
                 refusal::INVALID_ARGUMENTS,
                 path,
@@ -769,20 +764,6 @@ fn validate_arguments(arguments: &[Argument], key: &str, path: &Path) -> Result<
         }
     }
     Ok(())
-}
-
-/// `^[a-z0-9]+(-[a-z0-9]+)*$` — the Agent Skills spec's `name` language, and
-/// the one an argument's own `name` is held to for the same reason: it
-/// becomes a path-free identifier (`$name`, a hint token) wherever it is
-/// used, and none of those readers accept whitespace or punctuation.
-fn is_slug(s: &str) -> bool {
-    !s.is_empty()
-        && s.split('-').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        })
 }
 
 /// Says the quoting rule at the one moment it is actionable: a value we wanted

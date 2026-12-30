@@ -8,7 +8,7 @@
 //! members differ from a baseline and whose version has not moved since: a
 //! directory is one built marketplace as it stands, and anything else is a
 //! git ref, built in a temporary folder from the ref's own `skillwright.md`
-//! and `marketplaces/`.
+//! and `marketplaces/`. `--plugin <p>` limits it to the plugin `<p>`.
 //!
 //! A version that does not parse as plain `MAJOR.MINOR.PATCH` is refused
 //! rather than guessed at (`semver::next_version`); an absent

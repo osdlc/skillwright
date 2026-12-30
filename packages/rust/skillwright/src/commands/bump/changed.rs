@@ -1,5 +1,6 @@
 //! `bump --changed-since`: every plugin whose rendered members differ from a
-//! baseline, with its own version unmoved, bumped together.
+//! baseline, with its own version unmoved, bumped together. `--plugin` looks
+//! at one plugin only.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -190,11 +191,10 @@ impl Changed<'_> {
     /// on the marketplace, so it runs once.
     fn check_baseline(&self, ctx: &mut CommandContext<'_>, baseline: &Baseline) -> Result<(), i32> {
         let since = self.since;
-        let mut roots: Vec<Harness> =
-            match owned_paths(&self.loaded.settings, &self.flags.run.harnesses) {
-                Ok(owned) => owned.into_iter().map(|(root, _)| root).collect(),
-                Err(err) => return Err(refused(ctx.err, &err.reason())),
-            };
+        let mut roots: Vec<Harness> = match owned_paths(self.loaded, &self.flags.run.harnesses) {
+            Ok(owned) => owned.into_iter().map(|(root, _)| root).collect(),
+            Err(err) => return Err(refused(ctx.err, &err.reason())),
+        };
         roots.dedup();
         if let Baseline::Dir(dir) = baseline
             && !holds_a_plugin_manifest(dir, &roots)

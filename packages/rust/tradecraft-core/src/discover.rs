@@ -634,10 +634,8 @@ fn trimmed_string(fields: &Map<String, Value>, key: &str) -> Option<String> {
 }
 
 /// Maximum length of a component or plugin `name`, per the Agent Skills
-/// spec. Matches `agent_adapt::naming::SKILL_NAME_MAX_LEN`; the two must
-/// agree, since a name this scan admits is one `slugify_skill_name` must
-/// also be able to produce.
-pub const NAME_MAX_LEN: usize = 64;
+/// spec.
+pub const NAME_MAX_LEN: usize = agent_adapt::naming::SKILL_NAME_MAX_LEN;
 
 /// Maximum length of a `description`, per the Agent Skills spec.
 pub const DESCRIPTION_MAX_LEN: usize = 1024;
@@ -646,17 +644,10 @@ pub const DESCRIPTION_MAX_LEN: usize = 1024;
 pub const COMPATIBILITY_MAX_LEN: usize = 500;
 
 /// Why `value` is not a `what` the Agent Skills spec admits — the name rule
-/// `^[a-z0-9]+(-[a-z0-9]+)*$`, at most [`NAME_MAX_LEN`] characters, spelled
-/// as segment checks rather than a regex dependency — or `None` when it is.
+/// `^[a-z0-9]+(-[a-z0-9]+)*$`, at most [`NAME_MAX_LEN`] characters — or
+/// `None` when it is.
 pub fn name_refusal(value: &str, what: &str) -> Option<String> {
-    let legal = !value.is_empty()
-        && value.len() <= NAME_MAX_LEN
-        && value.split('-').all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        });
+    let legal = is_slug(value) && value.len() <= NAME_MAX_LEN;
     (!legal).then(|| {
         format!(
             "`{value}` is not a {what} the Agent Skills spec admits: 1–{NAME_MAX_LEN} characters of \
@@ -693,30 +684,22 @@ pub fn default_name(path: &Path) -> String {
     )
 }
 
-/// The slug, ASCII half: lowercase, every run of anything else one
-/// `-`, trimmed. `Workflow Checklist` → `workflow-checklist`. See the module
-/// doc for the deliberate NFKD divergence.
+/// The slug: lowercase, every run of anything but `a-z` and `0-9` one `-`,
+/// trimmed. `Workflow Checklist` → `workflow-checklist`. See the module doc
+/// for the deliberate NFKD divergence.
 ///
 /// Public because any caller that authors a note, such as `init`, has to
 /// produce the name and the filename this scan will later check against each
 /// other, and the only way that check cannot drift is for one function to
 /// answer it for everybody.
-pub fn slugify(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut pending_separator = false;
-    for c in value.chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            if pending_separator && !out.is_empty() {
-                out.push('-');
-            }
-            pending_separator = false;
-            out.push(c);
-        } else {
-            pending_separator = true;
-        }
-    }
-    out
+pub use agent_adapt::naming::slugify;
+
+/// Whether `value` is a slug already: `^[a-z0-9]+(-[a-z0-9]+)*$`, the Agent
+/// Skills spec's `name` language. An argument's name is held to it too, since
+/// it becomes `$name` and a hint token, and no reader of either accepts
+/// whitespace or punctuation.
+pub(crate) fn is_slug(value: &str) -> bool {
+    !value.is_empty() && slugify(value) == value
 }
 
 fn quoted(names: &[&str]) -> String {

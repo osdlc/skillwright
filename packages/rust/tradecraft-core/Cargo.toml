@@ -24,8 +24,7 @@ serde = { workspace = true }
 # `preserve_order`: a parsed JSON object (a hooks file, a plugin manifest)
 # keeps its source order, so reports and rewritten files list entries as the
 # author wrote them.
-serde_json = { workspace = true, features = ["preserve_order"] }
-serde_yaml = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 thiserror = { workspace = true }
 # Per-runtime rendering: frontmatter dialects, tool-name translation, the
 # per-target skills directory, annotations and peer resources.

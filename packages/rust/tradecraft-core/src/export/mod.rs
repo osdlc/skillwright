@@ -76,6 +76,13 @@
 //! skills and config people author. Anything outside the owned paths is never
 //! looked at.
 //!
+//! A build of one plugin ([`BuildScope::Plugin`]) owns less: the plugin's pack
+//! in each harness's packs folder, and its entry in each marketplace
+//! manifest. The whole marketplace is still loaded, checked and rendered, so
+//! it refuses what a whole build refuses. The render is then narrowed to what
+//! the plugin owns, with the manifest being the installed one and only the
+//! plugin's entry in it replaced (`catalog`).
+//!
 //! # Manifests are byte-deterministic
 //!
 //! Stable key order (serde struct order), plugins and skills sorted by name,
@@ -91,6 +98,7 @@
 //! [`VaultPlan::commit`] swaps in what drifted, or writes nothing when any
 //! marketplace was refused. [`build_vault`] does all three in one call.
 
+mod catalog;
 mod dest;
 mod report;
 mod swap;
@@ -104,11 +112,11 @@ use serde::{Deserialize, Serialize};
 use crate::discover::{DiscoveryReport, discover_in};
 use crate::error::CoreError;
 use crate::harness::{Harness, Translator};
+use crate::layout::{MARKETPLACES_DIR, PLUGINS_DIR};
 use crate::model::load::{built_harnesses, load_for};
 use crate::model::vault::{BuildScope, LoadedVault, VaultMarketplace, load_vault};
 use crate::model::{Component, Marketplace};
 use crate::refusal;
-use crate::settings::RootFile;
 use crate::vfs::{PreviewWrite, Vfs, normalize};
 use dest::{Snapshot, admitted_plugins, diff_root};
 pub use report::{ExportReport, ExportUnit, StaleKind, UnitStatus, VersionBumpSuggestion};
@@ -125,9 +133,11 @@ pub enum ExportMode {
     Check,
 }
 
-/// The harnesses a build renders under the vault's root file `root`, each
-/// with every path it owns in the marketplace directory. `harnesses` is
-/// [`BuildOptions::harnesses`].
+/// The harnesses a build of `loaded` renders, each with every path it owns in
+/// the marketplace directory. `harnesses` is [`BuildOptions::harnesses`].
+///
+/// When `loaded` covers one plugin, the paths are its pack and the
+/// marketplace manifest, of which it owns its own entry.
 ///
 /// So a caller can say what a build is about to replace, before it builds,
 /// without owning a second copy of the roots table or of the harness
@@ -137,12 +147,17 @@ pub enum ExportMode {
 ///
 /// `refused: unknown-harness`.
 pub fn owned_paths(
-    root: &RootFile,
+    loaded: &LoadedVault,
     harnesses: &BTreeSet<String>,
-) -> Result<Vec<(Harness, &'static str)>, CoreError> {
-    Ok(built_harnesses(root, harnesses)?
+) -> Result<Vec<(Harness, String)>, CoreError> {
+    let plugin = loaded.plugin.as_deref();
+    Ok(built_harnesses(&loaded.settings, harnesses)?
         .into_iter()
-        .flat_map(|root| root.owned_paths().into_iter().map(move |path| (root, path)))
+        .flat_map(|root| {
+            root.owned_paths(plugin)
+                .into_iter()
+                .map(move |path| (root, path))
+        })
         .collect())
 }
 
@@ -154,15 +169,16 @@ struct ExportPlan {
     swap: Option<Swap>,
 }
 
-/// A build or check of every marketplace in a vault, or of the one named.
+/// A build or check of every marketplace in a vault, or of the marketplace or
+/// plugin named.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct VaultRequest {
     /// Absolute path to the vault root.
     pub vault_root: PathBuf,
-    /// Which marketplace to build, by folder. Absent builds every one.
-    #[serde(default, rename = "marketplace")]
+    /// Which part of the vault to build.
+    #[serde(flatten)]
     pub scope: BuildScope,
     /// How to build it.
     #[serde(flatten)]
@@ -443,75 +459,132 @@ fn plan_with(
         Some(path) => normalize(path),
         None => market.dist.clone(),
     };
-    let scope = BuildScope::Marketplace(market.name.clone());
-    let defaults = &loaded.settings.defaults;
+    let plugin = loaded.plugin.as_deref();
+    let (name, defaults) = (Some(market.name.as_str()), &loaded.settings.defaults);
     // Load once, for every harness this build renders: the marketplace
     // chosen and validated, every body resolved. Everything a build refuses
     // before it renders, it refuses here.
-    let market = load_for(vfs, &loaded.layout, scan, &scope, roots, defaults)?;
-    let warnings = market.warnings.clone();
+    let market = load_for(vfs, &loaded.layout, scan, name, roots, defaults)?;
 
     // One tree per harness, translated from the one model, at the final
     // destination paths. Both modes read this and nothing else; `build`
-    // even writes from it.
+    // even writes from it. A build of one plugin renders the others too, to
+    // refuse what a whole build refuses.
     let mut rendered = Vec::with_capacity(roots.len());
     for &spec in roots {
         rendered.push(Translator(spec).translate(&market)?.files);
     }
 
-    // The components no root could take, listed once rather than per root:
-    // the reason is the layout's, not any one root's. A component only some
-    // roots cannot take is named under each of those roots.
-    let mut units: Vec<ExportUnit> = market
-        .uncarried
-        .iter()
-        .map(|c| ExportUnit::NotCarried {
-            root: None,
-            path: c.path().to_owned(),
-            kind: c.kind(),
-        })
-        .collect();
+    let mut report = report_head(&market, plugin, options.mode);
     // A check never commits, so it has no swap and takes no snapshot. A
     // build's is taken before the comparison, so `commit` sees a change made
     // after it.
     let mut swap = match options.mode {
         ExportMode::Check => None,
         ExportMode::Build => {
-            let all_owned = roots.iter().flat_map(|spec| spec.owned_paths()).collect();
+            let owned = roots.iter().flat_map(|spec| spec.owned_paths(plugin));
             Some(Swap {
-                seen: Snapshot::take(vfs, &out, all_owned)?,
+                seen: Snapshot::take(vfs, &out, owned.collect())?,
                 base: out.clone(),
                 owned: Vec::new(),
                 files: BTreeMap::new(),
             })
         }
     };
-    let mut changed = false;
     for (&spec, files) in roots.iter().zip(rendered) {
-        let (root_units, equal) = compare_root(vfs, &out, spec, &market, &files)?;
-        units.extend(root_units);
+        let files = match plugin {
+            Some(plugin) => {
+                let baseline = options.compare_with.is_some();
+                narrowed(vfs, &out, spec, plugin, baseline, files)?
+            }
+            None => files,
+        };
+        let (root_units, equal) = compare_root(vfs, &out, spec, &market, plugin, &files)?;
+        report.units.extend(root_units);
         if !equal {
-            changed = true;
+            report.changed = true;
             if let Some(swap) = &mut swap {
-                swap.owned.extend(spec.owned_paths());
+                swap.owned.extend(spec.owned_paths(plugin));
                 swap.files.extend(files);
             }
         }
     }
-    Ok(ExportPlan {
-        report: ExportReport {
-            mode: options.mode,
-            checked: market.checked,
-            changed,
-            units,
-            warnings,
+    Ok(ExportPlan { report, swap })
+}
+
+/// The report on `market`, or on `plugin` of it, before any root is compared:
+/// the skills counted, the warnings, and the components no root can take.
+fn report_head(market: &Marketplace, plugin: Option<&str>, mode: ExportMode) -> ExportReport {
+    // The components no root could take, listed once rather than per root:
+    // the reason is the layout's, not any one root's. A component only some
+    // roots cannot take is named under each of those roots.
+    let units = market
+        .uncarried
+        .iter()
+        .filter(|c| plugin.is_none() || c.discovered.position.plugin() == plugin)
+        .map(|c| ExportUnit::NotCarried {
+            root: None,
+            path: c.path().to_owned(),
+            kind: c.kind(),
+        })
+        .collect();
+    // A build of one plugin leaves out what is said about another's files.
+    let plugins_dir = format!("{MARKETPLACES_DIR}/{}/{PLUGINS_DIR}/", market.name);
+    let about = |path: &str| match (plugin, path.strip_prefix(&plugins_dir)) {
+        (Some(plugin), Some(rest)) => rest.split('/').next() == Some(plugin),
+        _ => true,
+    };
+    ExportReport {
+        mode,
+        checked: match plugin.and_then(|plugin| market.plugins.get(plugin)) {
+            Some(plugin) => plugin.skills.len(),
+            None => market.checked,
         },
-        swap,
-    })
+        changed: false,
+        units,
+        warnings: market
+            .warnings
+            .iter()
+            .filter(|warning| about(&warning.path))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// `files`, one root's render of the whole marketplace, cut down to what
+/// `plugin` owns: its pack, and the manifest installed in `out` with only the
+/// plugin's entry replaced. `baseline` says `out` is only compared with.
+///
+/// # Errors
+///
+/// `refused: foreign-tree` — the installed manifest is not one an entry can
+/// be replaced in.
+fn narrowed(
+    vfs: &dyn Vfs,
+    out: &Path,
+    spec: Harness,
+    plugin: &str,
+    baseline: bool,
+    mut files: BTreeMap<String, PreviewWrite>,
+) -> Result<BTreeMap<String, PreviewWrite>, CoreError> {
+    let manifest = spec
+        .format()
+        .marketplace_manifest
+        .and_then(|path| files.remove_entry(path));
+    let pack = format!("{}/{plugin}/", spec.format().policy.packs);
+    files.retain(|path, _| path.starts_with(&pack));
+    if let Some((path, mut write)) = manifest
+        && let Some(bytes) =
+            catalog::with_entry(vfs, &out.join(&path), &write.bytes, plugin, baseline)?
+    {
+        write.bytes = bytes;
+        files.insert(path, write);
+    }
+    Ok(files)
 }
 
 /// One root's units against `out`, and whether what it owns there already
-/// equals `rendered`.
+/// equals `rendered`. With `plugin`, only that plugin's.
 ///
 /// # Errors
 ///
@@ -521,10 +594,13 @@ fn compare_root(
     out: &Path,
     spec: Harness,
     market: &Marketplace,
+    plugin: Option<&str>,
     rendered: &BTreeMap<String, PreviewWrite>,
 ) -> Result<(Vec<ExportUnit>, bool), CoreError> {
-    let admitted = admitted_plugins(Translator(spec), market);
-    let diff = diff_root(vfs, out, spec, &admitted, rendered, &market.config)?;
+    let covers = |name: &str| plugin.is_none_or(|plugin| plugin == name);
+    let mut admitted = admitted_plugins(Translator(spec), market);
+    admitted.retain(|name, _| covers(name));
+    let diff = diff_root(vfs, out, spec, plugin, &admitted, rendered, &market.config)?;
     // The swap replaces this root's owned paths wholesale, and files there
     // this build did not produce are likelier a misconfiguration than output
     // to overwrite. `DestTree::built_here` tells an earlier build from them.
@@ -537,7 +613,7 @@ fn compare_root(
                  (and none carries this tool's generated-file marker): rendering `{spec}` here \
                  would replace it wholesale. Move it aside. Nothing was written",
                 out.display(),
-                spec.owned_paths().join("` and `"),
+                spec.owned_paths(plugin).join("` and `"),
             ),
         ));
     }
@@ -545,6 +621,7 @@ fn compare_root(
     let mut uncarried: Vec<&Component> = market
         .plugins
         .values()
+        .filter(|plugin| covers(&plugin.name))
         .flat_map(|plugin| &plugin.commands)
         .filter(|c| !spec.format().carries(c.kind()))
         .collect();
@@ -1597,7 +1674,7 @@ mod tests {
             .and_then(|rest| rest.split_once("\n---\n"))
             .map(|(fm, _)| fm)
             .unwrap();
-        let parsed: serde_yaml::Mapping = serde_yaml::from_str(frontmatter).unwrap();
+        let parsed = crate::yaml::read(frontmatter).unwrap();
         assert_eq!(
             parsed.get("description").and_then(|v| v.as_str()),
             Some(description)
@@ -3027,7 +3104,7 @@ mod tests {
     fn an_unknown_marketplace_is_refused_naming_the_ones_there_are() {
         let vfs = two_marketplaces();
         let mut load = crate::model::LoadRequest::new("/vault");
-        load.scope = BuildScope::Marketplace("gamma".to_owned());
+        load.marketplace = Some("gamma".to_owned());
         let err = crate::model::load(&vfs, &load).unwrap_err().to_string();
         assert!(err.contains("unknown-marketplace"), "{err}");
         assert!(err.contains("it holds `acme` and `beta`"), "{err}");
