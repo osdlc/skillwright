@@ -3,23 +3,14 @@
 //! (section 5, D8). All built through the core's public API. Every vault has marketplace
 //! `acme` and plugin `tools`.
 
+mod common;
+
 use std::path::Path;
 
+use common::{build_for, export, put, read, refusal_for, skill, tools_vault as vault};
 use tradecraft_core::{
     BuildScope, CoreError, DiscoveryWarning, MemVfs, VaultRequest, Vfs, load_vault,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
-
-const SKILL: &str = "---\ndescription: Use it.\n---\n\n";
 
 /// The packs of plugin `tools`, by harness.
 const CLAUDE: &str = "dist/acme/.claude-plugin/packs/tools";
@@ -29,58 +20,13 @@ const PI: &str = "dist/acme/.pi/packs/tools";
 
 const PLUGIN: &str = "marketplaces/acme/plugins/tools";
 
-/// A vault at `/v` with plugin `tools`, plus `files` under the plugin folder.
-/// A file ending in `.md` under a kind folder gets a description.
-fn vault(files: &[(&str, &str)]) -> MemVfs {
-    let vfs = MemVfs::new();
-    put(&vfs, "skillwright.md", "---\n---\n");
-    put(&vfs, "marketplaces/acme/acme.md", "---\n---\n");
-    put(
-        &vfs,
-        &format!("{PLUGIN}/tools.md"),
-        "---\nversion: 1.0.0\n---\n",
-    );
-    for (path, text) in files {
-        put(&vfs, &format!("{PLUGIN}/{path}"), text);
-    }
-    vfs
-}
-
-/// A skill note with `body`.
-fn skill(body: &str) -> String {
-    format!("{SKILL}{body}\n")
-}
-
-fn put(vfs: &MemVfs, rel: &str, text: &str) {
-    let path = Path::new("/v").join(rel);
-    vfs.create_dir_all(path.parent().unwrap()).unwrap();
-    vfs.write_file(&path, text.as_bytes()).unwrap();
-}
-
 /// Builds every harness and returns the warnings.
 fn build(vfs: &dyn Vfs) -> Result<Vec<DiscoveryWarning>, CoreError> {
     build_for(vfs, &[])
 }
 
-/// Builds `harnesses`, or what the root file names when empty.
-fn build_for(vfs: &dyn Vfs, harnesses: &[&str]) -> Result<Vec<DiscoveryWarning>, CoreError> {
-    let loaded = load_vault(vfs, Path::new("/v"), &BuildScope::Vault)?;
-    let mut request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
-    if !harnesses.is_empty() {
-        request.options.harnesses = harnesses.iter().map(|h| (*h).to_owned()).collect();
-    }
-    export(vfs, &request).map(|report| report.warnings)
-}
-
 fn refusal(vfs: &dyn Vfs) -> String {
     refusal_for(vfs, &[])
-}
-
-fn refusal_for(vfs: &dyn Vfs, harnesses: &[&str]) -> String {
-    match build_for(vfs, harnesses) {
-        Ok(_) => panic!("the build succeeded"),
-        Err(err) => err.to_string(),
-    }
 }
 
 /// Rule 14: an error names the linking file, the link as written and the rule.
@@ -88,10 +34,6 @@ fn names(message: &str, file: &str, link: &str, rule: &str) {
     assert!(message.contains(file), "no file `{file}`: {message}");
     assert!(message.contains(link), "no link `{link}`: {message}");
     assert!(message.contains(rule), "no rule `{rule}`: {message}");
-}
-
-fn read(vfs: &dyn Vfs, rel: &str) -> String {
-    String::from_utf8(vfs.read_file(&Path::new("/v").join(rel)).unwrap()).unwrap()
 }
 
 /// `author`'s `SKILL.md` in `pack`, where the skill folder is `folder`.
@@ -726,6 +668,33 @@ fn a_link_to_another_skill_is_a_file_link_with_a_warning() {
         .unwrap_or_else(|| panic!("no warning: {warnings:?}"));
     assert!(warning.path.ends_with(AUTHOR), "{warning:?}");
     assert!(warning.detail.contains("[[setup]]"), "{warning:?}");
+}
+
+/// An embed drops the note's frontmatter, so it need only be YAML: a
+/// template's `{{title}}` is, and an open list is not.
+#[test]
+fn an_embed_reads_no_more_of_the_frontmatter_than_that_it_is_yaml() {
+    for (front, builds) in [("title: {{title}}", true), ("title: [a", false)] {
+        let note = format!("---\n{front}\n---\nInside.\n");
+        let vfs = vault(&[
+            (AUTHOR, &skill("![[page]]")),
+            ("skills/author/references/page.md", &note),
+        ]);
+        assert_eq!(build(&vfs).is_ok(), builds, "{front}");
+    }
+}
+
+/// A `)` in the path would end the link, so parentheses that do not balance
+/// are encoded.
+#[test]
+fn a_link_to_a_path_with_an_unbalanced_parenthesis_is_whole() {
+    let vfs = vault(&[
+        (AUTHOR, &skill("Read [[1) intro]].")),
+        ("skills/author/references/1) intro.md", "Hi.\n"),
+    ]);
+    build(&vfs).unwrap();
+    let text = author(&vfs);
+    assert!(text.contains("](references/1%29%20intro.md)"), "{text}");
 }
 
 #[test]

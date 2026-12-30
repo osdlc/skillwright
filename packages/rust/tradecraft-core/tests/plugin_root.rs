@@ -1,21 +1,10 @@
 //! Plugin-root paths (spec section 4 rules 15 to 26, D9), built through the
 //! core's public API. Every vault has marketplace `acme` and plugin `tools`.
 
-use std::path::Path;
+mod common;
 
-use tradecraft_core::{BuildScope, CoreError, MemVfs, VaultRequest, Vfs, load_vault};
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
-
-const SKILL: &str = "---\ndescription: Use it.\n---\n\n";
+use common::{build_for, put, read, refusal_for, skill, tools_vault as vault};
+use tradecraft_core::{MemVfs, Vfs};
 
 const PLUGIN: &str = "marketplaces/acme/plugins/tools";
 
@@ -34,22 +23,6 @@ const PACKS: [(&str, &str, &str); 4] = [
     ("pi", "dist/acme/.pi/packs/tools", "tools-author"),
 ];
 
-/// A vault at `/v` with plugin `tools`, plus `files` under the plugin folder.
-fn vault(files: &[(&str, &str)]) -> MemVfs {
-    let vfs = MemVfs::new();
-    put(&vfs, "skillwright.md", "---\n---\n");
-    put(&vfs, "marketplaces/acme/acme.md", "---\n---\n");
-    put(
-        &vfs,
-        &format!("{PLUGIN}/tools.md"),
-        "---\nversion: 1.0.0\n---\n",
-    );
-    for (path, text) in files {
-        put(&vfs, &format!("{PLUGIN}/{path}"), text);
-    }
-    vfs
-}
-
 /// [`vault`] with `author` holding `body` and the shared `scripts/tool`.
 fn with_author(body: &str, files: &[(&str, &str)]) -> MemVfs {
     let author = skill(body);
@@ -58,35 +31,8 @@ fn with_author(body: &str, files: &[(&str, &str)]) -> MemVfs {
     vault(&all)
 }
 
-fn skill(body: &str) -> String {
-    format!("{SKILL}{body}\n")
-}
-
-fn put(vfs: &MemVfs, rel: &str, text: &str) {
-    let path = Path::new("/v").join(rel);
-    vfs.create_dir_all(path.parent().unwrap()).unwrap();
-    vfs.write_file(&path, text.as_bytes()).unwrap();
-}
-
-/// Builds `harnesses`, or every harness when empty.
-fn build_for(vfs: &dyn Vfs, harnesses: &[&str]) -> Result<(), CoreError> {
-    let loaded = load_vault(vfs, Path::new("/v"), &BuildScope::Vault)?;
-    let mut request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
-    if !harnesses.is_empty() {
-        request.options.harnesses = harnesses.iter().map(|h| (*h).to_owned()).collect();
-    }
-    export(vfs, &request).map(|_| ())
-}
-
 fn build(vfs: &dyn Vfs) {
     build_for(vfs, &[]).unwrap();
-}
-
-fn refusal_for(vfs: &dyn Vfs, harnesses: &[&str]) -> String {
-    match build_for(vfs, harnesses) {
-        Ok(()) => panic!("the build succeeded"),
-        Err(err) => err.to_string(),
-    }
 }
 
 /// Rule 14: an error names the file holding the reference, the reference as
@@ -98,10 +44,6 @@ fn names(message: &str, file: &str, written: &str, rule: &str) {
         "no reference `{written}`: {message}"
     );
     assert!(message.contains(rule), "no rule `{rule}`: {message}");
-}
-
-fn read(vfs: &dyn Vfs, rel: &str) -> String {
-    String::from_utf8(vfs.read_file(&Path::new("/v").join(rel)).unwrap()).unwrap()
 }
 
 /// `author`'s file `file` in each harness's pack, by harness.

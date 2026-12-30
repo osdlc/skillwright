@@ -1,19 +1,12 @@
 //! What a pack holds (spec section 9), one test per row of the table, built
 //! through the core's public API.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
-use tradecraft_core::{BuildScope, MemVfs, NativeVfs, VaultRequest, Vfs, load_vault};
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
+use common::{exists, export, files_under, read, tools_vault as vault};
+use tradecraft_core::{BuildScope, NativeVfs, VaultRequest, Vfs, load_vault};
 
 const NOTE: &str = "---\nversion: 1.0.0\n---\n";
 const SKILL: &str = "---\ndescription: Use it.\n---\n\nBody.\n";
@@ -29,61 +22,11 @@ const PACKS: [&str; 4] = [
 /// The Claude Code pack of plugin `tools`.
 const CLAUDE: &str = "dist/acme/.claude-plugin/packs/tools";
 
-/// A vault at `/v` with marketplace `acme` and plugin `tools`, plus `files`
-/// under the plugin folder.
-fn vault(files: &[(&str, &str)]) -> MemVfs {
-    let vfs = MemVfs::new();
-    let plugin = "marketplaces/acme/plugins/tools";
-    put(&vfs, "skillwright.md", "---\n---\n");
-    put(&vfs, "marketplaces/acme/acme.md", "---\n---\n");
-    put(&vfs, &format!("{plugin}/tools.md"), NOTE);
-    for (path, text) in files {
-        put(&vfs, &format!("{plugin}/{path}"), text);
-    }
-    vfs
-}
-
-fn put(vfs: &MemVfs, rel: &str, text: &str) {
-    let path = Path::new("/v").join(rel);
-    vfs.create_dir_all(path.parent().unwrap()).unwrap();
-    vfs.write_file(&path, text.as_bytes()).unwrap();
-}
-
 /// Builds the vault at `root`.
 fn build(vfs: &dyn Vfs, root: &Path) -> Result<(), tradecraft_core::CoreError> {
     let loaded = load_vault(vfs, root, &BuildScope::Vault)?;
     let request = VaultRequest::for_marketplace(&loaded.root, &loaded.marketplaces[0].name);
     export(vfs, &request).map(|_| ())
-}
-
-fn read(vfs: &dyn Vfs, rel: &str) -> String {
-    String::from_utf8(vfs.read_file(&Path::new("/v").join(rel)).unwrap()).unwrap()
-}
-
-fn exists(vfs: &dyn Vfs, rel: &str) -> bool {
-    vfs.exists(&Path::new("/v").join(rel))
-}
-
-/// Every file under `dir`, relative to `/v`.
-fn files_under(vfs: &dyn Vfs, dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let Ok(entries) = vfs.read_dir(dir) else {
-        return out;
-    };
-    for entry in entries {
-        let path = dir.join(&entry.name);
-        if entry.is_dir {
-            out.extend(files_under(vfs, &path));
-        } else {
-            out.push(
-                path.strip_prefix("/v")
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-        }
-    }
-    out
 }
 
 #[test]

@@ -11,9 +11,10 @@
 #   the plugin, on the pinned toolchain.
 # - `rust-compat`: the MSRV and minimal-versions tests, each its own full
 #   build, and the release-plz dry run.
-# - `rust-macos`: clippy and tests on macOS, only after a merge to main and on
-#   a manual run. macOS runners are the scarcest, so a pull request does not
-#   wait for one.
+# - `rust-macos`: clippy and tests on macOS (rust-macos.yml), only after a merge
+#   to main and on a manual run. release-plz.yml runs them before a
+#   release too. macOS runners are the scarcest, so a pull request does not wait
+#   for one.
 #
 # Require `rust` and `rust-compat` in the "Protect main" ruleset. Both always
 # run and report. The rust-changes action decides, as a step, which checks the
@@ -43,7 +44,7 @@ permissions:
 
 # A pull request keeps only its newest run. Each push to main gets a group of
 # its own: in a shared group a newer push cancels the one still pending, and
-# the paths it changed would then never reach `rust-macos`, which runs only here.
+# the paths it changed would then reach `rust-macos` only before a release.
 concurrency:
   group: rust-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -207,6 +208,19 @@ jobs:
         run: |
           rm -f Cargo.lock
           cargo generate-lockfile
+
+      # Two versions of markdown-link would read links two ways, as the note
+      # scan and the fragment selection did until #155. The fresh lockfile is
+      # what `cargo install` without `--locked` gets.
+      - name: One markdown-link
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          versions="$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "markdown-link") | .version')"
+          if [ "$(wc -l <<< "$versions")" -ne 1 ]; then
+            echo "::error::The build resolves more than one markdown-link: ${versions//$'\n'/, }"
+            exit 1
+          fi
 
       - name: Test on the MSRV
         if: steps.changes.outputs.rust == 'true'
@@ -381,21 +395,4 @@ jobs:
   rust-macos:
     needs: rust
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.rust.outputs.rust == 'true' }}
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          components: clippy
-
-      - uses: ./.github/actions/rust-build-cache
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Test
-        run: cargo test --workspace --locked
+    uses: ./.github/workflows/rust-macos.yml

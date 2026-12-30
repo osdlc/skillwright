@@ -1139,7 +1139,6 @@ dependencies = [
  "path-guard",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "thiserror",
  "vfs-seam",

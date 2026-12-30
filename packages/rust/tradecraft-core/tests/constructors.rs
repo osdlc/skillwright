@@ -3,24 +3,17 @@
 //! value; a settings type from `Default`; an output read by field; an enum matched
 //! with a `_` arm.
 
+mod common;
+
 use std::path::Path;
 
+use common::export;
 use tradecraft_core::model::LoadRequest;
 use tradecraft_core::refusal;
 use tradecraft_core::{
     BuildScope, BuildSettings, CoreError, DiscoveryWarning, ExportMode, ExportUnit, MemVfs,
     RootFile, SharedDefaults, UnitStatus, VaultRequest, Vfs, discover_components,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const PLUGIN: &str = "/vault/marketplaces/house/plugins/tools";
 

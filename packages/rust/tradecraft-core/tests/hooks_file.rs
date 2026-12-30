@@ -5,20 +5,13 @@
 //! `TRADECRAFT_BLESS=1 cargo test -p tradecraft-core --test hooks_file`
 //! rewrites the expected files from the current output.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use common::{export, text_at};
 use tradecraft_core::{ExportMode, ExportReport, MemVfs, VaultRequest, Vfs};
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hooks-file");
 
@@ -37,10 +30,6 @@ fn write(vfs: &dyn Vfs, path: &str, content: &str) {
     let path = Path::new(path);
     vfs.create_dir_all(path.parent().unwrap()).unwrap();
     vfs.write_file(path, content.as_bytes()).unwrap();
-}
-
-fn text_at(vfs: &dyn Vfs, path: &str) -> String {
-    String::from_utf8(vfs.read_file(Path::new(path)).unwrap()).unwrap()
 }
 
 /// A vault of marketplace `house` and plugin `core` with a `review` skill,

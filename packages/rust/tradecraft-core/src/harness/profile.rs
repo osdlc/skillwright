@@ -529,9 +529,9 @@ const CURSOR: HarnessProfile = HarnessProfile {
         marketplace_manifest: Source::Knowledge,
         packs: ".cursor-plugin/packs",
         root_path_style: RootPathStyle::SkillRelativePath,
-        // Cursor documents `CURSOR_PLUGIN_ROOT` only in `mcp.json`, not for
-        // hook commands, so the pack ships no hooks until a probe confirms it
-        // (spec section 4 rule 23; issue #152).
+        // Cursor documents `CURSOR_PLUGIN_ROOT` for a plugin's hooks, but no
+        // run has confirmed it and some matchers do not translate, so the pack
+        // ships no hooks yet (spec section 4 rule 23; issue #152).
         plugin_root: None,
         // Policy, as Pi's: knowledge records what Cursor allows (plain
         // names); prefixing the plugin is skillwright's default, so two

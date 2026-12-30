@@ -1,0 +1,42 @@
+# Clippy and the tests of the Cargo workspace under packages/rust/ on macOS.
+# Two workflows call it: rust.yml after a merge to main, and release-plz.yml
+# before it publishes a crate.
+#
+# Every action is pinned to a commit SHA; the comment names its release.
+name: rust-macos
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+defaults:
+  run:
+    shell: bash
+    working-directory: packages/rust
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      - uses: ./.github/actions/rust-build-cache
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked

@@ -1,23 +1,16 @@
 //! The v2 vault layout (spec sections 1-3) and its errors (section 11), at
 //! the core's public API.
 
+mod common;
+
 use std::path::Path;
 
+use common::{export, files_under, put};
 use tradecraft_core::vfs::{Expect, VfsError, WriteIfGuarantee, WriteOutcome};
 use tradecraft_core::{
     BuildScope, CoreError, EntityKind, ExportMode, MemVfs, NativeVfs, VaultRequest, Vfs,
     build_vault, check_vault_root, discover_components, find_vault_root, load_vault, read_layout,
 };
-
-/// `build_vault` over the one marketplace a request covers: its report.
-fn export(
-    vfs: &dyn tradecraft_core::Vfs,
-    request: &tradecraft_core::VaultRequest,
-) -> Result<tradecraft_core::ExportReport, tradecraft_core::CoreError> {
-    let mut report = tradecraft_core::build_vault(vfs, request)?;
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    Ok(report.marketplaces.remove(0).report)
-}
 
 const ROOT: &str = "---\n---\n";
 const NOTE: &str = "---\n---\n";
@@ -33,12 +26,6 @@ fn vault(files: &[(&str, &str)]) -> MemVfs {
         put(&vfs, path, text);
     }
     vfs
-}
-
-fn put(vfs: &MemVfs, rel: &str, text: &str) {
-    let path = Path::new("/v").join(rel);
-    vfs.create_dir_all(path.parent().unwrap()).unwrap();
-    vfs.write_file(&path, text.as_bytes()).unwrap();
 }
 
 /// The notes of marketplace `m` and plugin `p`, with `files` under the
@@ -376,7 +363,7 @@ fn structure_named_folders_below_shared_and_never_ship_folders_are_ordinary() {
         );
     }
     let (_, written) = build(&vfs);
-    let pack = "/v/dist/acme/.claude-plugin/packs/tools";
+    let pack = "dist/acme/.claude-plugin/packs/tools";
     for shipped in [
         "references/skills/x.md",
         "scripts/hooks/x.md",
@@ -540,20 +527,6 @@ fn build(vfs: &MemVfs) -> (Vec<String>, Vec<String>) {
         .map(|w| format!("{}: {}: {}", w.path, w.reason, w.detail))
         .collect();
     (warnings, files_under(vfs, Path::new("/v/dist")))
-}
-
-/// Every file under `dir`, as a full path.
-fn files_under(vfs: &MemVfs, dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    for entry in vfs.read_dir(dir).unwrap_or_default() {
-        let path = dir.join(&entry.name);
-        if entry.is_dir {
-            out.extend(files_under(vfs, &path));
-        } else {
-            out.push(path.to_string_lossy().into_owned());
-        }
-    }
-    out
 }
 
 #[test]

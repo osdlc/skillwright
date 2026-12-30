@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Notes and `skillwright.md` are read by the YAML reader `bump` edits with. An ordinary note reads as before. An unquoted number that would ship as another value, such as `12e4567` or `0123`, is refused with a message that says to quote it. The tradecraft-core changelog lists every difference.
+
+### Fixed
+
+- A link to a file whose path has parentheses that do not balance, such as `1) intro.md`, no longer ends early.
+
 ## [0.13.0](https://github.com/osdlc/skillwright/compare/skillwright/v0.12.3...skillwright/v0.13.0) - 2026-12-25
 
 ### Added

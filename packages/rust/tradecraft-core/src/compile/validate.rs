@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use yaml_splice::Value;
+
 use super::render::Renderer;
 use super::scan::scan_wiki;
 use super::{MARK_CLOSE, MARK_OPEN};
@@ -120,31 +122,41 @@ fn unescape(text: &str) -> Cow<'_, str> {
 /// its strings would ship unresolved. Every string key and value is read for
 /// a live `[[link]]` or `![[embed]]`. YAML structure such as `tags: [[a]]` is
 /// a nested list, not a link, and a `[[` in a string that is not a link is
-/// text. Frontmatter that does not parse is not this pass's to check.
+/// text. Frontmatter that is not YAML is not this pass's to check.
 fn validate_frontmatter_links(
     yaml: &str,
     output_path: &str,
     skill_name: &str,
 ) -> Result<(), CoreError> {
-    fn first_link(value: &serde_yaml::Value) -> Option<&str> {
+    fn link_in(text: &str) -> Option<&str> {
+        let (links, _) = scan_wiki(text, false);
+        links.first().map(|token| &text[token.start..token.end])
+    }
+    fn first_link(value: &Value) -> Option<&str> {
         match value {
-            serde_yaml::Value::String(text) => scan_wiki(text, false)
-                .0
-                .first()
-                .map(|token| &text[token.start..token.end]),
-            serde_yaml::Value::Sequence(items) => items.iter().find_map(first_link),
-            serde_yaml::Value::Mapping(map) => map
+            Value::Str(text) => link_in(text),
+            Value::Seq(items) => items.iter().find_map(first_link),
+            Value::Map(map) => map
                 .iter()
-                .find_map(|(key, value)| first_link(key).or_else(|| first_link(value))),
-            serde_yaml::Value::Tagged(tagged) => first_link(&tagged.value),
+                .find_map(|(key, value)| link_in(key).or_else(|| first_link(value))),
             _ => None,
         }
     }
     if !yaml.contains("[[") {
         return Ok(());
     }
-    let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(yaml) else {
-        return Ok(());
+    let value = match crate::yaml::parse(yaml) {
+        Ok(value) => value,
+        Err(err) if err.malformed => return Ok(()),
+        Err(err) => {
+            return Err(CoreError::refused(
+                refusal::UNRESOLVED_SYNTAX,
+                format!(
+                    "compiled skill {skill_name} has a `[[` in the frontmatter of {output_path}, \
+                     which cannot be checked for links: {err}"
+                ),
+            ));
+        }
     };
     match first_link(&value) {
         None => Ok(()),

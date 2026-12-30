@@ -52,7 +52,7 @@ runs:
           if [ "$files" = '*' ] || grep -qE "$1" <<<"$files"; then echo true; else echo false; fi
         }
 
-        ci='\.github/workflows/rust\.yml$|\.github/actions/rust-'
+        ci='\.github/workflows/rust(-macos)?\.yml$|\.github/actions/rust-'
         rust="$(changed "^(packages/rust/|packages/ts/tradecraft-wasm/src/core\.generated\.ts$|docs/reference/fields\.md$|\.github/workflows/release-plz\.yml$|scripts/crates-io-|$ci)")"
         plugin="$(changed "^(plugin/|packages/rust/(skillwright|tradecraft-core)/|packages/rust/(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$|$ci)")"
         # What the dry run reads besides the crates' sources, which

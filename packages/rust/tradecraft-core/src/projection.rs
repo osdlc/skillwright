@@ -603,7 +603,7 @@ mod tests {
     /// The frontmatter of a rendered file, parsed.
     fn frontmatter(text: &str) -> serde_json::Map<String, serde_json::Value> {
         let yaml = frontmatter_lossless::split(text).yaml.unwrap();
-        serde_yaml::from_str(yaml).unwrap()
+        serde_json::from_value(crate::yaml::read(yaml).unwrap()).unwrap()
     }
 
     /// A command's carried keys follow the target's omit list too: Codex's

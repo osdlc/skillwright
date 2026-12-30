@@ -192,15 +192,9 @@ pub(crate) fn frontmatter_map(
     if frontmatter.trim().is_empty() {
         return Ok(Map::new());
     }
-    let yaml: serde_yaml::Value = serde_yaml::from_str(frontmatter)
+    let read = crate::yaml::read(frontmatter)
         .map_err(|e| CoreError::unreadable(path, format!("invalid frontmatter: {e}")))?;
-    // YAML this crate cannot re-emit — non-string mapping keys, tagged values —
-    // is refused here rather than quietly flattened, because carrying it
-    // verbatim is the promise and a lossy conversion would break it.
-    let json = serde_json::to_value(&yaml).map_err(|e| {
-        CoreError::unreadable(path, format!("frontmatter is not representable: {e}"))
-    })?;
-    match json {
+    match read {
         Value::Object(map) => Ok(map),
         Value::Null => Ok(Map::new()),
         _ => Err(CoreError::unreadable(path, "frontmatter is not a mapping")),
