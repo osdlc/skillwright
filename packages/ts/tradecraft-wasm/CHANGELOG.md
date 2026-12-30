@@ -4,6 +4,7 @@
 
 ### Added
 
+- `VaultRequest` has `plugin`: `buildVault` then builds or checks only that plugin's pack for each harness and its entry in each marketplace manifest.
 - `loadMarketplace`'s `Plugin` has `shared`: the paths of the files of the marketplace's `shared/` it uses. ([#156](https://github.com/osdlc/skillwright/issues/156))
 
 ### Breaking

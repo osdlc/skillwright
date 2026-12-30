@@ -242,7 +242,9 @@ writing anywhere but `dist/<m>/`.
 
 ### v2 rules it touches
 
-- Section 9 rule 4 (`foreign-tree`): it applies per owned path.
+- Section 9 rule 4 (`foreign-tree`): it applies per owned path. A marker
+  anywhere in the harness's packs folder still counts, since a pack with no
+  skill holds none.
 - Section 9 rule 15 (`check`): it compares the owned paths of the scope.
 - Section 10 rules 2, 3, 4 and 5: a new flag, and how it sits beside
   `bump <p>`.
@@ -251,15 +253,15 @@ writing anywhere but `dist/<m>/`.
 
 ### Acceptance criteria
 
-- [ ] `build --plugin p` changes no byte outside `<packs>/p` and p's manifest
+- [x] `build --plugin p` changes no byte outside `<packs>/p` and p's manifest
       entries.
-- [ ] `check --plugin p` exits 1 on drift in p and 0 on drift only in other
+- [x] `check --plugin p` exits 1 on drift in p and 0 on drift only in other
       plugins.
-- [ ] A plugin build refuses what a whole build refuses: a call that resolves
+- [x] A plugin build refuses what a whole build refuses: a call that resolves
       to nothing, a name two plugins share and a link out of scope.
-- [ ] A plugin build into an empty `dist/<m>/` writes a manifest with only p's
+- [x] A plugin build into an empty `dist/<m>/` writes a manifest with only p's
       entry.
-- [ ] `bump --changed-since <ref> --plugin p` compares only p.
+- [x] `bump --changed-since <ref> --plugin p` compares only p.
 
 ### Owner questions
 

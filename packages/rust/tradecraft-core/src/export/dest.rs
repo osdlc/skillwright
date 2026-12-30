@@ -40,17 +40,13 @@ struct DestState {
 /// lands within the filesystem's modification-time granularity is not seen.
 #[derive(PartialEq, Eq)]
 pub(super) struct Snapshot {
-    pub(super) paths: Vec<&'static str>,
+    pub(super) paths: Vec<String>,
     state: DestState,
     stamps: Vec<Option<(u64, Option<i64>, bool)>>,
 }
 
 impl Snapshot {
-    pub(super) fn take(
-        vfs: &dyn Vfs,
-        base: &Path,
-        paths: Vec<&'static str>,
-    ) -> Result<Self, CoreError> {
+    pub(super) fn take(vfs: &dyn Vfs, base: &Path, paths: Vec<String>) -> Result<Self, CoreError> {
         let state = scan_output(vfs, base, &paths)?;
         let stamps = state
             .files
@@ -72,9 +68,9 @@ impl Snapshot {
 /// Reads `base`, but only the `owned` paths, never the whole directory: what
 /// the swap would replace is exactly what the report may call stale, and
 /// `dist/<m>/` may hold files of its own beside the packs.
-fn scan_output(vfs: &dyn Vfs, base: &Path, owned: &[&str]) -> Result<DestState, CoreError> {
+fn scan_output(vfs: &dyn Vfs, base: &Path, owned: &[String]) -> Result<DestState, CoreError> {
     let mut state = DestState::default();
-    for &owned in owned {
+    for owned in owned {
         // A link or a file above an owned path is recorded and goes no
         // further: a swap through it would land somewhere else, or fail.
         if let Some((blocker, is_link)) = blocked_above(vfs, base, owned) {
@@ -85,12 +81,12 @@ fn scan_output(vfs: &dyn Vfs, base: &Path, owned: &[&str]) -> Result<DestState, 
         // A symlink AT an owned path is one unmatched path, never descended
         // into — the same rule `walk_output` applies further down.
         if vfs.is_symlink(&path) {
-            state.files.insert(owned.to_owned(), true);
+            state.files.insert(owned.clone(), true);
         } else if !vfs.exists(&path) {
             continue;
         } else if vfs.read_dir(&path).is_err() {
             // A file: a manifest, or something where the render wants a folder.
-            state.files.insert(owned.to_owned(), false);
+            state.files.insert(owned.clone(), false);
         } else {
             walk_output(vfs, base, &path, &mut state)?;
         }
@@ -173,7 +169,7 @@ struct DestTree<'v> {
 }
 
 impl<'v> DestTree<'v> {
-    fn scan(vfs: &'v dyn Vfs, base: PathBuf, owned: &[&str]) -> Result<Self, CoreError> {
+    fn scan(vfs: &'v dyn Vfs, base: PathBuf, owned: &[String]) -> Result<Self, CoreError> {
         let state = scan_output(vfs, &base, owned)?;
         Ok(Self { vfs, base, state })
     }
@@ -225,8 +221,13 @@ impl<'v> DestTree<'v> {
     /// being here at all.
     fn built_here(&self, rendered: &BTreeMap<String, PreviewWrite>) -> bool {
         let mut files = self.state.files.keys().filter(|file| !is_os_file(file));
-        files.clone().any(|relative| self.carries_marker(relative))
-            || files.all(|relative| rendered.contains_key(relative))
+        self.holds_marker() || files.all(|relative| rendered.contains_key(relative))
+    }
+
+    /// Does any file here carry the provenance marker?
+    fn holds_marker(&self) -> bool {
+        let mut files = self.state.files.keys().filter(|file| !is_os_file(file));
+        files.any(|relative| self.carries_marker(relative))
     }
 
     /// Does this installed file carry the provenance marker? Read lazily and short-circuited by
@@ -349,7 +350,11 @@ fn describe_root(
         });
     }
 
-    if let Some(manifest) = spec.format().marketplace_manifest {
+    // A build of one plugin renders no manifest when there is none and this
+    // root does not carry the plugin.
+    if let Some(manifest) = spec.format().marketplace_manifest
+        && rendered.contains_key(manifest)
+    {
         units.push(ExportUnit::Manifest {
             root: spec,
             status: if sets.same.contains(manifest) {
@@ -475,21 +480,32 @@ fn plugin_version_bump(
 /// `check` promises its verdict is `build`'s: a report saying `drift` while
 /// the swap sees an equal tree, or the reverse, is the one way this file
 /// could lie.
+///
+/// With `plugin`, only what that plugin owns is compared. `rendered` and
+/// `admitted` are then already narrowed to it.
 pub(super) fn diff_root(
     vfs: &dyn Vfs,
     out: &Path,
     spec: Harness,
+    plugin: Option<&str>,
     admitted: &BTreeMap<&str, usize>,
     rendered: &BTreeMap<String, PreviewWrite>,
     config: &MarketplaceConfig,
 ) -> Result<RootDiff, CoreError> {
-    let dest = DestTree::scan(vfs, out.to_path_buf(), &spec.owned_paths())?;
-    let plugin_dirs = folders_in(vfs, &out.join(spec.format().policy.packs))?;
+    let dest = DestTree::scan(vfs, out.to_path_buf(), &spec.owned_paths(plugin))?;
+    let mut plugin_dirs = folders_in(vfs, &out.join(spec.format().policy.packs))?;
+    plugin_dirs.retain(|name| plugin.is_none_or(|plugin| plugin == name));
     let sets = dest.compare(rendered);
     Ok(RootDiff {
         equal: root_is_equal(&sets, &dest),
         units: describe_root(&dest, spec, &plugin_dirs, admitted, rendered, &sets, config),
-        foreign: !dest.built_here(rendered),
+        foreign: !dest.built_here(rendered)
+            // One plugin's pack may hold no skill and so no marker. The packs
+            // beside it say whether this vault built here, as they do for a
+            // build of all of them.
+            && (plugin.is_none()
+                || !DestTree::scan(vfs, out.to_path_buf(), &spec.owned_paths(None))?
+                    .holds_marker()),
     })
 }
 

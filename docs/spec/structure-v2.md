@@ -1048,7 +1048,13 @@ flowchart LR
    packs folder and the manifests it writes. When a harness's owned paths
    hold a file this build does not produce and no file there carries
    skillwright's generated-file marker, `build` and `check` refuse
-   (`foreign-tree`) and write nothing.
+   (`foreign-tree`) and write nothing. A build of one plugin (section 10
+   rule 2) owns less: the plugin's pack in each packs folder, and its entry
+   in each marketplace manifest. Every other pack, entry and byte of a
+   manifest stays as it is. Such a run refuses only when the plugin's own
+   pack holds such a file and no file in that harness's packs folder carries
+   the marker, or when a manifest holds no `plugins` list to put the entry
+   in.
 5. Output is never written inside `marketplaces/`, and it is never read as
    source. Since only `marketplaces/` is read, this needs no check.
 6. The build stops at `dist/`. Copying the output to a repository root,
@@ -1128,7 +1134,9 @@ pack folder from the table above.
 
 15. `check` runs every rule `build` runs and writes nothing. It then compares
     the result with `dist/<m>/`. Any difference is drift, and `check` exits 1.
-    A missing `dist/<m>/` is drift too.
+    A missing `dist/<m>/` is drift too. A check of one plugin compares only
+    what that plugin owns (rule 4), so drift in another plugin, or in the
+    marketplace's own manifest fields, is not reported.
 
 ## 10. Commands
 
@@ -1149,16 +1157,26 @@ does not say the command was removed.
    Both names follow section 3 rule 5. `init` refuses a folder that already
    holds `skillwright.md`.
 2. `build` builds every marketplace. `--marketplace <m>` builds only `<m>`.
-   The working directory never picks a marketplace.
+   `--plugin <p>` builds only the plugin `<p>`: its packs and its manifest
+   entries (section 9 rule 4). When several marketplaces hold a plugin of
+   that name, add `--marketplace <m>`. The plugin's whole marketplace is
+   still loaded and checked, so a call to another plugin resolves and an
+   error in another plugin refuses the build. With no manifest there yet,
+   the build writes one that lists only `<p>`. A harness that carries nothing
+   of `<p>` gets no manifest. The working directory never picks a
+   marketplace or a plugin.
 3. `check` runs `build`'s rules and writes nothing (section 9 rule 15). It
-   checks every marketplace, or only the one `--marketplace <m>` names.
+   checks every marketplace, or only the one `--marketplace <m>` names, or
+   only the plugin `--plugin <p>` names.
 4. `bump` raises a `version` in a note:
    - `bump <p>` raises the plugin `<p>`'s version in `<p>.md`. If plugins in
      two marketplaces share the name, add `--marketplace <m>`.
    - `bump --marketplace <m>`, with no plugin name, raises the marketplace's
      version in `<m>.md`.
    - `bump --changed-since <ref|dir>` bumps each plugin whose built output
-     differs from the baseline while its `version` has not moved.
+     differs from the baseline while its `version` has not moved. With
+     `--plugin <p>`, it looks at the plugin `<p>` only. `--plugin` without
+     `--changed-since` is a usage error: `bump <p>` raises one plugin.
    - `build.bump.patch` says how the patch number moves. `increment` (the
      default) adds one: `1.2.3` becomes `1.2.4`. `timestamp` sets it to the
      UTC time as `YYYYMMDDHHMMSS`, or to one more than the current patch when
@@ -1169,6 +1187,7 @@ does not say the command was removed.
    |---|---|---|
    | `--vault <path>` | `build`, `check`, `bump` | Names the root (section 1 rule 2). |
    | `--marketplace <m>` | `build`, `check`, `bump` | Picks one marketplace (rules 2 to 4). |
+   | `--plugin <p>` | `build`, `check`, `bump --changed-since` | Picks one plugin (rules 2 to 4). |
    | `--harness <name>` | `build`, `check`, `bump` | Picks a harness to build: `claude`, `codex`, `cursor` or `pi`. Repeat it for several (rule 7). Any other name is a usage error, exit 3. |
    | `--json` | `build`, `check`, `bump` | Writes the report to stdout as one JSON document. |
    | `--quiet` | `build`, `check`, `bump` | Drops progress and the tally from stderr. |
@@ -1192,7 +1211,7 @@ does not say the command was removed.
    |---|---|
    | 0 | The run did what it was asked. A warning does not change this. |
    | 1 | `check` found drift, and nothing else. |
-   | 2 | Refused: any vault error, including a `--vault` that is not a root and a `--marketplace` the vault does not hold. Also `init` over an existing file, a version `bump` refuses, a failed write and a declined prompt. |
+   | 2 | Refused: any vault error, including a `--vault` that is not a root, a `--marketplace` or `--plugin` the vault does not hold, and a `--plugin` several marketplaces hold with no `--marketplace`. Also `init` over an existing file, a version `bump` refuses, a failed write and a declined prompt. |
    | 3 | A usage error. |
    | 4 | No root at or above the working directory, and no `--vault`. |
 

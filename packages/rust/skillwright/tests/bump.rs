@@ -708,6 +708,79 @@ fn a_plugin_and_changed_since_together_are_a_usage_error() {
     assert_eq!(result.code, 3, "{}", result.stderr);
 }
 
+/// A bump reads a baseline's packs, so a catalog it cannot read does not stop
+/// it, with `--plugin` or without.
+#[test]
+fn an_unreadable_catalog_in_a_baseline_does_not_stop_a_bump() {
+    let dir = project("");
+    let root = dir.path();
+    let built = run(&["build", "--yes"], root);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let catalog = root.join(BUILT).join(".claude-plugin/marketplace.json");
+    write(&catalog, "{}");
+    write_skill(root, "widget", "Changed.");
+    for extra in [&[][..], &["--plugin", "widget"]] {
+        let result = dry_bump(root, BUILT, extra);
+        assert_eq!(result.code, 0, "{extra:?}: {}", result.stderr);
+        assert_eq!(statuses(&result)["widget"], "dry-run", "{extra:?}");
+    }
+}
+
+/// `--plugin` only narrows `--changed-since`: `bump <p>` names the plugin to
+/// raise.
+#[test]
+fn plugin_without_changed_since_is_a_usage_error() {
+    let dir = project("");
+    for argv in [
+        &["bump", "--plugin", "widget", "--yes"][..],
+        &["bump", "widget", "--plugin", "widget", "--yes"],
+        &[
+            "bump",
+            "--marketplace",
+            "acme",
+            "--plugin",
+            "widget",
+            "--yes",
+        ],
+    ] {
+        let result = run(argv, dir.path());
+        assert_eq!(result.code, 3, "{argv:?}: {}", result.stderr);
+    }
+    assert!(plugin_note(dir.path(), "widget").contains("version: 0.2.1"));
+}
+
+#[test]
+fn changed_since_with_plugin_bumps_only_that_plugin() {
+    let dir = project("");
+    let root = dir.path();
+    let built = run(&["build", "--yes"], root);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    git(root, &["init", "--quiet", "--initial-branch", "main"]);
+    git(root, &["add", "skillwright.md", "marketplaces"]);
+    git(root, &["commit", "--quiet", "-m", "one"]);
+    let gadget = plugin_note(root, "gadget");
+    for since in [BUILT, "HEAD"] {
+        write_skill(root, "widget", "Changed.");
+        write_skill(root, "gadget", "Changed.");
+        let argv = [
+            "bump",
+            "--changed-since",
+            since,
+            "--plugin",
+            "widget",
+            "--yes",
+            "--json",
+        ];
+        let result = run(&argv, root);
+        assert_eq!(result.code, 0, "{}{}", result.stdout, result.stderr);
+        assert_eq!(statuses(&result).len(), 1, "{}", result.stdout);
+        let widget = plugin_note(root, "widget");
+        assert!(widget.contains("version: 0.2.2"), "{since}: {widget}");
+        assert_eq!(plugin_note(root, "gadget"), gadget, "{since}");
+        git(root, &["checkout", "--quiet", "--", "marketplaces"]);
+    }
+}
+
 #[test]
 fn changed_since_works_on_one_of_several_marketplaces() {
     let dir = tempfile::tempdir().unwrap();

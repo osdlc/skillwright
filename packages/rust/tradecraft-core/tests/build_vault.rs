@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use tradecraft_core::vfs::{DirEntry, Expect, Metadata, VfsError, WriteIfGuarantee, WriteOutcome};
 use tradecraft_core::{
-    BuildOptions, BuildScope, CoreError, ExportMode, MemVfs, VaultRequest, Vfs, build_vault,
-    discover::discover_in, load_vault, model::LoadRequest, plan, plan_scanned, refusal,
+    BuildOptions, BuildScope, CoreError, ExportMode, ExportReport, ExportUnit, MemVfs,
+    VaultRequest, Vfs, build_vault, discover::discover_in, load_vault, model::LoadRequest, plan,
+    plan_scanned, refusal,
 };
 
 const SKILL: &str = "---\ndescription: Use it.\n---\n\nBody.\n";
@@ -513,4 +514,345 @@ fn a_plan_over_a_scan_does_not_scan_again() {
         plan_scanned(&vfs, &loaded, &scan, &options).unwrap()
     ));
     assert!(changed(plan(&vfs, &loaded, &options).unwrap()));
+}
+
+// --- one plugin ----------------------------------------------------------------
+
+/// A vault with one marketplace, `acme`, of three plugins: `cmds` holds only a
+/// command, `kit` only a script, and `tools` a skill and an agent.
+fn three_plugins() -> MemVfs {
+    let vfs = vault("", &["acme"]);
+    for (path, text) in [
+        ("cmds/cmds.md", "---\nversion: 1.0.0\n---\n"),
+        ("cmds/commands/deploy/deploy.md", SKILL),
+        ("kit/kit.md", "---\nversion: 1.0.0\n---\n"),
+        ("kit/scripts/run.sh", "echo run\n"),
+        ("tools/agents/helper/helper.md", SKILL),
+    ] {
+        write(&vfs, &format!("/v/marketplaces/acme/plugins/{path}"), text);
+    }
+    vfs
+}
+
+const CLAUDE_CATALOG: &str = "/v/dist/acme/.claude-plugin/marketplace.json";
+const CODEX_CATALOG: &str = "/v/dist/acme/.agents/plugins/marketplace.json";
+
+/// A run over the plugin `plugin`, whichever marketplace holds it.
+fn plugin_request(plugin: &str, mode: ExportMode) -> VaultRequest {
+    let mut request = VaultRequest::new("/v");
+    request.scope = BuildScope::new(None, Some(plugin.to_owned()));
+    request.options.mode = mode;
+    request
+}
+
+fn build_plugin(vfs: &MemVfs, plugin: &str) -> ExportReport {
+    let mut report = build_vault(vfs, &plugin_request(plugin, ExportMode::Build)).unwrap();
+    report.marketplaces.remove(0).report
+}
+
+/// Whether a check of `plugin` finds drift.
+fn plugin_drifts(vfs: &MemVfs, plugin: &str) -> bool {
+    let report = build_vault(vfs, &plugin_request(plugin, ExportMode::Check)).unwrap();
+    assert!(report.refused.is_empty(), "{report:?}");
+    report.marketplaces[0].report.changed
+}
+
+fn dist(vfs: &MemVfs) -> BTreeMap<PathBuf, Vec<u8>> {
+    files_under(vfs, Path::new("/v/dist"))
+}
+
+/// The plugins the manifest at `path` lists.
+fn listed(vfs: &MemVfs, path: &str) -> Vec<String> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&vfs.read_file(Path::new(path)).unwrap()).unwrap();
+    let entries = manifest["plugins"].as_array().unwrap();
+    entries
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn building_each_plugin_gives_the_whole_build() {
+    let whole = three_plugins();
+    build_vault(&whole, &VaultRequest::new("/v")).unwrap();
+    for order in [["cmds", "kit", "tools"], ["tools", "kit", "cmds"]] {
+        let vfs = three_plugins();
+        for plugin in order {
+            assert!(plugin_drifts(&vfs, plugin));
+            build_plugin(&vfs, plugin);
+            assert!(!plugin_drifts(&vfs, plugin));
+        }
+        assert_eq!(dist(&vfs), dist(&whole), "{order:?}");
+    }
+}
+
+#[test]
+fn a_plugin_build_into_an_empty_folder_lists_only_that_plugin() {
+    let vfs = three_plugins();
+    build_plugin(&vfs, "tools");
+    for catalog in [CLAUDE_CATALOG, CODEX_CATALOG] {
+        assert_eq!(listed(&vfs, catalog), ["tools"]);
+    }
+    assert!(!vfs.exists(Path::new("/v/dist/acme/.claude-plugin/packs/kit")));
+
+    // Codex carries no commands, so it gets neither a pack nor a manifest.
+    let vfs = three_plugins();
+    build_plugin(&vfs, "cmds");
+    assert_eq!(listed(&vfs, CLAUDE_CATALOG), ["cmds"]);
+    assert!(!vfs.exists(Path::new("/v/dist/acme/.agents")));
+    assert!(!plugin_drifts(&vfs, "cmds"));
+}
+
+/// Every plugin and the marketplace note change; only what `kit` owns moves.
+#[test]
+fn a_plugin_build_changes_only_its_packs_and_its_entries() {
+    let vfs = three_plugins();
+    build_vault(&vfs, &VaultRequest::new("/v")).unwrap();
+    let before = dist(&vfs);
+    for (path, text) in [
+        ("acme.md", "---\ndescription: New.\n---\n"),
+        ("plugins/cmds/cmds.md", "---\ndescription: New cmds.\n---\n"),
+        (
+            "plugins/kit/kit.md",
+            "---\nversion: 1.0.0\ndescription: New kit.\n---\n",
+        ),
+        ("plugins/kit/scripts/run.sh", "echo again\n"),
+        (
+            "plugins/tools/tools.md",
+            "---\ndescription: New tools.\n---\n",
+        ),
+    ] {
+        write(&vfs, &format!("/v/marketplaces/acme/{path}"), text);
+    }
+    build_plugin(&vfs, "kit");
+
+    let after = dist(&vfs);
+    assert_eq!(
+        before.keys().collect::<Vec<_>>(),
+        after.keys().collect::<Vec<_>>()
+    );
+    for (path, bytes) in &after {
+        let path_text = path.to_str().unwrap();
+        if path_text.contains("/packs/kit/") {
+            continue;
+        }
+        let was = String::from_utf8(before[path].clone()).unwrap();
+        let is = String::from_utf8(bytes.clone()).unwrap();
+        if path_text.ends_with("/marketplace.json") && !path_text.contains("/.agents/") {
+            assert_eq!(was.lines().count(), is.lines().count());
+            let moved: Vec<&str> = is
+                .lines()
+                .zip(was.lines())
+                .filter(|(is, was)| is != was)
+                .map(|(is, _)| is.trim())
+                .collect();
+            assert_eq!(moved.len(), 1, "{moved:?}");
+            assert!(moved[0].contains("New kit."), "{moved:?}");
+        } else {
+            assert_eq!(was, is, "{path_text}");
+        }
+    }
+    assert!(!plugin_drifts(&vfs, "kit"));
+    assert!(plugin_drifts(&vfs, "tools"));
+    assert!(plugin_drifts(&vfs, "cmds"));
+}
+
+#[test]
+fn a_plugin_check_ignores_drift_and_stale_packs_of_the_others() {
+    let vfs = three_plugins();
+    build_vault(&vfs, &VaultRequest::new("/v")).unwrap();
+    write(
+        &vfs,
+        "/v/marketplaces/acme/plugins/tools/skills/review/review.md",
+        "---\ndescription: Use it.\n---\n\nRevised.\n",
+    );
+    write(
+        &vfs,
+        "/v/dist/acme/.claude-plugin/packs/gone/old.md",
+        "Old.\n",
+    );
+    assert!(plugin_drifts(&vfs, "tools"));
+    assert!(!plugin_drifts(&vfs, "kit"));
+    let before = dist(&vfs);
+    assert!(!build_plugin(&vfs, "kit").changed);
+    assert_eq!(dist(&vfs), before);
+
+    // A stray file in its own pack is drift, and a build removes it.
+    let stray = "/v/dist/acme/.claude-plugin/packs/kit/old.md";
+    write(&vfs, stray, "Old.\n");
+    assert!(plugin_drifts(&vfs, "kit"));
+    build_plugin(&vfs, "kit");
+    assert!(!vfs.exists(Path::new(stray)));
+}
+
+#[test]
+fn a_plugin_build_refuses_what_a_whole_build_refuses() {
+    for body in ["Run /[[nowhere]].", "Read [[../../kit/scripts/run.sh]]."] {
+        let vfs = three_plugins();
+        write(
+            &vfs,
+            "/v/marketplaces/acme/plugins/tools/skills/review/review.md",
+            &format!("---\ndescription: Use it.\n---\n\n{body}\n"),
+        );
+        let whole = build_vault(&vfs, &VaultRequest::new("/v")).unwrap_err();
+        let one = build_vault(&vfs, &plugin_request("kit", ExportMode::Build)).unwrap_err();
+        assert!(whole.token().is_some(), "{whole}");
+        assert_eq!(one.to_string(), whole.to_string());
+        assert!(!vfs.exists(Path::new("/v/dist")));
+    }
+}
+
+/// A plugin that no longer has anything a harness carries loses its pack and
+/// its entry there, and the others keep theirs.
+#[test]
+fn a_plugin_a_harness_stops_carrying_leaves_its_tree() {
+    let vfs = three_plugins();
+    let skill = "/v/marketplaces/acme/plugins/cmds/skills/extra";
+    write(&vfs, &format!("{skill}/extra.md"), SKILL);
+    build_vault(&vfs, &VaultRequest::new("/v")).unwrap();
+    assert_eq!(listed(&vfs, CODEX_CATALOG), ["cmds", "kit", "tools"]);
+    vfs.remove(Path::new(skill)).unwrap();
+    assert!(plugin_drifts(&vfs, "cmds"));
+    build_plugin(&vfs, "cmds");
+    assert_eq!(listed(&vfs, CODEX_CATALOG), ["kit", "tools"]);
+    assert!(!vfs.exists(Path::new("/v/dist/acme/.agents/packs/cmds")));
+    assert_eq!(listed(&vfs, CLAUDE_CATALOG), ["cmds", "kit", "tools"]);
+    let mut check = VaultRequest::new("/v");
+    check.options.mode = ExportMode::Check;
+    assert!(
+        !build_vault(&vfs, &check).unwrap().marketplaces[0]
+            .report
+            .changed
+    );
+}
+
+/// The rest of a manifest keeps its bytes, laid out by hand or not.
+#[test]
+fn the_rest_of_a_manifest_keeps_its_bytes() {
+    let vfs = three_plugins();
+    build_vault(&vfs, &VaultRequest::new("/v")).unwrap();
+    let by_hand = "{\"name\":\"acme\", \"x\": 1.50,\n\"plugins\": [ {\"name\":\"zed\",  \"a\":1} ] , \"y\":[]}";
+    write(&vfs, CLAUDE_CATALOG, by_hand);
+    build_plugin(&vfs, "kit");
+    let text = String::from_utf8(vfs.read_file(Path::new(CLAUDE_CATALOG)).unwrap()).unwrap();
+    assert!(
+        text.starts_with("{\"name\":\"acme\", \"x\": 1.50,\n\"plugins\": ["),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(",\n    {\"name\":\"zed\",  \"a\":1}\n  ] , \"y\":[]}"),
+        "{text}"
+    );
+    assert_eq!(listed(&vfs, CLAUDE_CATALOG), ["kit", "zed"]);
+    assert!(!plugin_drifts(&vfs, "kit"));
+
+    for broken in ["not json", "[]", "{\"plugins\": {}}"] {
+        write(&vfs, CLAUDE_CATALOG, broken);
+        let before = dist(&vfs);
+        let err = build_vault(&vfs, &plugin_request("kit", ExportMode::Build)).unwrap_err();
+        assert_eq!(err.token(), Some(refusal::FOREIGN_TREE), "{err}");
+        assert_eq!(dist(&vfs), before);
+    }
+}
+
+/// `kit` has no skill, so its pack has no generated-file marker. The packs
+/// beside it show this vault built here; with none, the pack is not ours.
+#[test]
+fn a_pack_is_foreign_only_where_this_vault_never_built() {
+    let old = "/v/dist/acme/.claude-plugin/packs/kit/scripts/old.sh";
+    let vfs = three_plugins();
+    build_vault(&vfs, &VaultRequest::new("/v")).unwrap();
+    write(&vfs, old, "echo old\n");
+    build_plugin(&vfs, "kit");
+    assert!(!vfs.exists(Path::new(old)));
+
+    let vfs = three_plugins();
+    write(&vfs, old, "echo old\n");
+    let err = build_vault(&vfs, &plugin_request("kit", ExportMode::Build)).unwrap_err();
+    assert_eq!(err.token(), Some(refusal::FOREIGN_TREE), "{err}");
+    // Another plugin does not own that pack, so it builds.
+    build_plugin(&vfs, "tools");
+    assert!(vfs.exists(Path::new(old)));
+}
+
+#[test]
+fn a_plugin_report_speaks_only_of_that_plugin() {
+    let vfs = three_plugins();
+    let report = build_plugin(&vfs, "kit");
+    assert_eq!(report.checked, 0);
+    assert_eq!(report.warnings, []);
+    for unit in &report.units {
+        match unit {
+            ExportUnit::Plugin { name, .. } => assert_eq!(name, "kit"),
+            ExportUnit::Manifest { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    // `tools` has no version, and its agent goes in no pack.
+    let report = build_plugin(&vfs, "tools");
+    assert_eq!(report.checked, 1);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(matches!(
+        report.units[0],
+        ExportUnit::NotCarried { root: None, .. }
+    ));
+}
+
+#[test]
+fn a_plugin_scope_finds_its_marketplace() {
+    let vfs = vault("", &["acme", "shop"]);
+    write(
+        &vfs,
+        "/v/marketplaces/shop/plugins/solo/solo.md",
+        "---\n---\n",
+    );
+    let load = |marketplace: Option<&str>, plugin: &str| {
+        let scope = BuildScope::new(marketplace.map(str::to_owned), Some(plugin.to_owned()));
+        load_vault(&vfs, Path::new("/v"), &scope)
+    };
+    for (marketplace, plugin) in [(None, "solo"), (Some("shop"), "tools")] {
+        let loaded = load(marketplace, plugin).unwrap();
+        assert_eq!(loaded.marketplaces.len(), 1);
+        assert_eq!(loaded.marketplaces[0].name, "shop");
+        assert_eq!(loaded.plugin.as_deref(), Some(plugin));
+    }
+    for (marketplace, plugin, token) in [
+        (None, "tools", refusal::AMBIGUOUS_PLUGIN),
+        (None, "nope", refusal::UNKNOWN_PLUGIN),
+        (Some("acme"), "solo", refusal::UNKNOWN_PLUGIN),
+        (Some("mall"), "solo", refusal::UNKNOWN_MARKETPLACE),
+    ] {
+        let err = load(marketplace, plugin).unwrap_err();
+        assert_eq!(err.token(), Some(token), "{err}");
+    }
+}
+
+#[test]
+fn a_scope_crosses_on_the_wire_as_two_keys() {
+    for (keys, scope) in [
+        ("", BuildScope::Vault),
+        (
+            r#", "marketplace": "m""#,
+            BuildScope::new(Some("m".to_owned()), None),
+        ),
+        (
+            r#", "plugin": "p""#,
+            BuildScope::new(None, Some("p".to_owned())),
+        ),
+        (
+            r#", "marketplace": "m", "plugin": "p""#,
+            BuildScope::new(Some("m".to_owned()), Some("p".to_owned())),
+        ),
+    ] {
+        let json = format!(r#"{{ "vault_root": "/v"{keys} }}"#);
+        let request: VaultRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(request.scope, scope);
+        let back = serde_json::to_string(&request).unwrap();
+        let again: VaultRequest = serde_json::from_str(&back).unwrap();
+        assert_eq!(again.scope, scope);
+    }
+    // A load reads a whole marketplace, so it takes no plugin.
+    let err = serde_json::from_str::<LoadRequest>(r#"{ "vault_root": "/v", "plugin": "p" }"#);
+    assert!(err.unwrap_err().to_string().contains("plugin"));
 }

@@ -80,7 +80,8 @@ The CLI does the same steps.
    names, `check_vault_root(&vfs, dir)` checks it instead.
 2. `load_vault(&vfs, root, &scope)` checks the layout, parses the
    root file, and reads each marketplace's note.
-   `BuildScope::Marketplace(name)` loads one marketplace. It returns a `LoadedVault`: the root
+   `BuildScope::Marketplace(name)` loads one marketplace, and
+   `BuildScope::Plugin { marketplace, plugin }` the one holding a plugin. It returns a `LoadedVault`: the root
    file as `settings` and one `VaultMarketplace` per marketplace.
 3. `build_vault(&vfs, &VaultRequest::new(root))` builds every marketplace
    into its `<root>/dist/<m>/`, or checks them with `options.mode` set to
@@ -91,7 +92,9 @@ The CLI does the same steps.
    `VaultPlan::commit(&vfs)`. `owned_paths` names what a build replaces.
 4. `VaultRequest::for_marketplace(root, name)` is the request for one
    marketplace. A check of one marketplace may set `options.compare_with` to
-   compare with another built folder in place of `dist/<m>/`.
+   compare with another built folder in place of `dist/<m>/`. A request whose
+   `scope` is `BuildScope::Plugin` writes or checks only that plugin's pack
+   for each harness and its entry in each marketplace manifest.
 
 ```rust
 use std::path::Path;

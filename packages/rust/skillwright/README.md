@@ -82,7 +82,7 @@ would change and writes nothing. `skillwright --help` and
 | Command | Does |
 |---|---|
 | `init <marketplace> <plugin>` | Write a new vault in the current folder: `skillwright.md`, the marketplace note and the plugin note. Refuses a folder that already holds `skillwright.md`. |
-| `build` | Build every marketplace into `dist/<m>/` |
+| `build` | Build every marketplace into `dist/<m>/`, or one with `--marketplace`, or one plugin with `--plugin` |
 | `check` | Run every rule `build` runs, compare the result with `dist/<m>/`, and exit 1 on drift. Writes nothing. A missing `dist/<m>/` is drift. |
 | `bump [plugin]` | Raise a plugin's `version` in `<p>.md`, or with `--marketplace` and no plugin the marketplace's `version` in `<m>.md`. With `--changed-since`, every plugin that changed since a baseline. |
 
@@ -104,6 +104,7 @@ error messages go to stderr. `--json` prints the report as one JSON document.
 |---|---|---|
 | `--vault <path>` | all three | The vault root: the folder holding `skillwright.md` and `marketplaces/`. Without it, the first such folder at or above the working directory. |
 | `--marketplace <name>` | all three | Work on one marketplace. `build` and `check` without it cover every marketplace. |
+| `--plugin <name>` | `build`, `check`, `bump --changed-since` | Work on one plugin: its packs and its entry in each marketplace manifest. See [Build one plugin](#build-one-plugin). |
 | `--harness <name>` | all three | Build only this harness: `claude`, `codex`, `cursor` or `pi`. Repeat it for several. It replaces `build.harnesses` for this run. |
 | `--json` | all three | Print the report on stdout as one JSON document |
 | `--quiet` | all three | Drop progress and the tally from stderr |
@@ -118,7 +119,7 @@ error messages go to stderr. `--json` prints the report as one JSON document.
 |---|---|
 | 0 | The run completed and every outcome was written or unchanged |
 | 1 | `check` found drift, and nothing else went wrong |
-| 2 | Refused. Any vault error: the layout, a refused key, a link, an embed, a plugin-root path, a name collision, a `--vault` that is not a root, or a marketplace the vault does not hold. Also `init` over an existing file, a version `bump` refuses, a failed write, and a declined prompt. Nothing was written, except by a `bump --changed-since` row written before another was refused |
+| 2 | Refused. Any vault error: the layout, a refused key, a link, an embed, a plugin-root path, a name collision, a `--vault` that is not a root, a marketplace or plugin the vault does not hold, or a `--plugin` that several marketplaces hold with no `--marketplace`. Also `init` over an existing file, a version `bump` refuses, a failed write, and a declined prompt. Nothing was written, except by a `bump --changed-since` row written before another was refused |
 | 3 | Usage error, including an unknown command, and `build` or `bump` off a terminal without `--yes` |
 | 4 | No vault: no folder at or above the working directory holds both `skillwright.md` and `marketplaces/`, and no `--vault` was given |
 
@@ -171,6 +172,18 @@ on) are generated, and replaced on every build, so do not edit them. A build
 leaves everything else in `dist/<m>/` alone. Copying the output elsewhere,
 committing it or publishing a marketplace from it is up to you.
 
+### Build one plugin
+
+`build --plugin <p>` replaces the plugin's pack for each harness and its entry
+in each marketplace manifest. Every other pack, and every other byte of a
+manifest, stays as it is. `check --plugin <p>` compares the same parts, so
+drift in another plugin does not fail it. When several marketplaces hold a
+plugin of that name, add `--marketplace <m>`.
+
+The whole marketplace is still read and checked, so an error in another plugin
+stops the build. A change to the marketplace's own fields, such as its
+description, needs a build of the marketplace.
+
 ### Share a file between plugins
 
 Put a file that several plugins use in the marketplace's `shared/`:
@@ -209,6 +222,8 @@ committed `dist/<m>/`; with several marketplaces, name one with
 hooks off, built there, and removed afterwards. Git LFS files are not fetched,
 so they compare as pointers. A run also removes the baselines an interrupted
 earlier run left behind.
+
+`--plugin <p>` limits the run to one plugin.
 
 A drifted plugin that is not bumped is `skipped`, with one reason:
 `version-moved` (its version already changed since the baseline, so a second

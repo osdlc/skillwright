@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tradecraft_core::layout::MARKETPLACES_DIR;
 use tradecraft_core::{
-    BuildOptions, LoadedVault, NativeVfs, ROOT_FILE, dist_dir, is_vault_root, plan,
+    BuildOptions, BuildScope, LoadedVault, NativeVfs, ROOT_FILE, dist_dir, is_vault_root, plan,
 };
 use typed_git::{Git, GitFailure, LsTreeOptions, RestoreOptions};
 
@@ -160,7 +160,7 @@ impl BuiltRef {
         // The ref's refusal names the temporary checkout, so it is said as
         // this flag's failure.
         let mut said: Vec<u8> = Vec::new();
-        let Ok(mut base) = resolve_at(base_root, None, &mut said) else {
+        let Ok(mut base) = resolve_at(base_root, &BuildScope::Vault, &mut said) else {
             let said = String::from_utf8_lossy(&said);
             return Err(format!("building it failed: {}", said.trim_end()));
         };

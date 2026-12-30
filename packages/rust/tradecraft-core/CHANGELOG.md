@@ -7,10 +7,17 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A build or check can cover one plugin. `BuildScope::Plugin { marketplace, plugin }` loads and checks the plugin's whole marketplace, then compares and writes only its pack for each harness and its entry in each marketplace manifest. A `VaultRequest` spells it with the new `plugin` key. `BuildScope::new` and `BuildScope::plugin`, `LoadedVault::plugin`, and the tokens `refusal::UNKNOWN_PLUGIN` and `refusal::AMBIGUOUS_PLUGIN` are added.
+
 ### Breaking
 
 API:
 
+- `owned_paths` takes the `LoadedVault` in place of its `RootFile`, and returns `(Harness, String)` pairs.
+- `LoadRequest` holds `marketplace: Option<String>` in place of `scope`: a load reads a whole marketplace. Its JSON shape is unchanged.
+- `BuildScope` no longer converts from and to `Option<String>`. Use `BuildScope::new`.
 - `settings::REFUSED_BUILD_KEYS`, `settings::V1_ROOT_KEYS` and `keys::REFUSED_BLOCK_KEYS` are removed. `keys::REMOVED_KEYS` lists every removed key with where it is refused, and `keys::removed_key` looks one up.
 
 ### Changed
