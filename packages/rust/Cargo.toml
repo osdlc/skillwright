@@ -53,13 +53,13 @@ wasm-bindgen = "=0.2.126"
 # The osdlc library crates, from crates.io.
 agent-adapt = "0.19.2"
 frontmatter-lossless = "1.1.2"
-markdown-contract = { version = "0.10.3", default-features = false }
+markdown-contract = { version = "0.11.0", default-features = false }
 # 0.12.2 is the floor markdown-contract 0.10.3 sets.
 markdown-link = "0.12.2"
 path-guard = "0.3.3"
 typed-git = "0.25.0"
 vfs-seam = { version = "0.3.0", default-features = false }
-vfs-walk = "0.3.0"
+vfs-walk = "0.4.0"
 # 0.5.2 is the floor markdown-link 0.12.2 sets.
 yaml-splice = "0.5.2"
 

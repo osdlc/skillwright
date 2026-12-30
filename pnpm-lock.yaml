@@ -36,8 +36,8 @@ importers:
         specifier: 'catalog:'
         version: 3.2.0
       '@osdlc/harness-knowledge':
-        specifier: 0.4.2
-        version: 0.4.2
+        specifier: 0.5.0
+        version: 0.5.0
       '@osdlc/prettier-config':
         specifier: ^0.3.1
         version: 0.3.2
@@ -219,8 +219,8 @@ packages:
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
 
-  '@osdlc/harness-knowledge@0.4.2':
-    resolution: {integrity: sha512-xFZpInvO3P/2yHHJp7OeBbWdtqYI4bVonV7V1+/4HFVVbIHT96szVYT7w9XAWTsSQVP9lo+X5nDgscisr9ee5A==}
+  '@osdlc/harness-knowledge@0.5.0':
+    resolution: {integrity: sha512-/tXtIj3pGtA9YmG4gA4sd0rKRWOhj4LZPwfwr2fy1V7+BjRQo17xFFlXRWZ7vlO48qcL3+431kQJ6SIv75GZ2w==}
     engines: {node: '>=22'}
 
   '@osdlc/prettier-config@0.3.2':
@@ -1005,7 +1005,7 @@ snapshots:
       tinyglobby: 0.2.17
       yaml: 2.9.1
 
-  '@osdlc/harness-knowledge@0.4.2': {}
+  '@osdlc/harness-knowledge@0.5.0': {}
 
   '@osdlc/prettier-config@0.3.2': {}
 
