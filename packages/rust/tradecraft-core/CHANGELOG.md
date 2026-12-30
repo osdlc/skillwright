@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.53.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.52.0...tradecraft-core/v0.53.0) - 2026-12-30
+
 ### Added
 
 - `/[[<p>:<s>]]` calls skill or command `<s>` of plugin `<p>`, for a name two plugins share.
