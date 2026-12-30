@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@changesets/cli": "catalog:",
-    "@osdlc/harness-knowledge": "0.4.2",
+    "@osdlc/harness-knowledge": "0.5.0",
     "@osdlc/prettier-config": "^0.3.1",
     "@types/node": "catalog:",
     "prettier": "catalog:",
