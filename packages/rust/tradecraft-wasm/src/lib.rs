@@ -13,6 +13,7 @@
 //! | `discoverComponents` | `discover::discover_components` | the vault scan every other verb needs |
 //! | `buildVault` | `export::build_vault` | `build` and `check` of every marketplace, or of the marketplace or plugin named, through `mode` |
 //! | `loadMarketplace` | `model::load::load`, through `wire::marketplace` | any host that wants the structure rather than files |
+//! | `loadModel` | `model::document::load_marketplace_model` | a tool that presents plugins and skills, bodies included |
 //! | `knownTargets` | `harness::KNOWN_TARGETS` | every verb that takes a harness name |
 //! | `parseRootFile` | `settings::parse_root_file` | a host reading `skillwright.md` |
 //!
@@ -40,7 +41,9 @@
 //! - **`loadMarketplace` answers in this crate's own types** (`wire`), not
 //!   the core's model. The model carries what the translators work from, such
 //!   as each body as segments; the wire form carries the structure a host
-//!   shows, and nothing it would have to depend on beyond that.
+//!   shows, and nothing it would have to depend on beyond that. `loadModel`
+//!   answers in the core's own document types, because the CLI prints the same
+//!   document; its `schema_version` says when a change can break a reader.
 //! - **The vault is read in its layout** (`skillwright.md`, `marketplaces/`):
 //!   discovery and the load read only `marketplaces/`, so nothing a build
 //!   writes to `dist/` is ever read back.
@@ -64,6 +67,7 @@ use tradecraft_core::discover::discover_components as core_discover_components;
 use tradecraft_core::export::{VaultRequest, build_vault as core_build_vault};
 use tradecraft_core::harness::KNOWN_TARGETS;
 use tradecraft_core::model::load::LoadRequest;
+use tradecraft_core::model::load_marketplace_model as core_load_marketplace_model;
 use tradecraft_core::settings::parse_root_file as core_parse_root_file;
 use wasm_bindgen::prelude::*;
 use wire::marketplace as wire_marketplace;
@@ -205,6 +209,28 @@ pub fn load_marketplace(vfs: JsValue, request_json: &str) -> Result<String, JsVa
     let market = wire_marketplace(&vfs, &request).map_err(|e| core_error_to_js(&e))?;
 
     report_json("marketplace", &market)
+}
+
+/// Load one marketplace of the vault as the document `skillwright model`
+/// prints: what `loadMarketplace` gives, with each plugin's manifest fields,
+/// each body as segments, and how each harness calls each skill. Writes
+/// nothing.
+///
+/// `vfs` is the host's filesystem object; `request_json` is a serialized
+/// `LoadRequest`. Returns a serialized `MarketplaceModel`.
+///
+/// # Errors
+///
+/// Everything a build refuses in the vault, thrown as on `buildVault`, and
+/// `ambiguous-marketplace` (several and none named).
+#[wasm_bindgen(js_name = loadModel)]
+pub fn load_model(vfs: JsValue, request_json: &str) -> Result<String, JsValue> {
+    let vfs = JsVfs::from_js(vfs).map_err(|e| core_error_to_js(&e))?;
+    let request: LoadRequest = serde_json::from_str(request_json)
+        .map_err(|e| throwable(&format!("request is not a valid LoadRequest: {e}")))?;
+    let model = core_load_marketplace_model(&vfs, &request).map_err(|e| core_error_to_js(&e))?;
+
+    report_json("marketplace model", &model)
 }
 
 // --- the shared half of every export ---------------------------------------

@@ -41,6 +41,8 @@ tradecraft-core = { workspace = true }
 typed-git = { workspace = true }
 
 [dev-dependencies]
+# The model test writes each link back out.
+markdown-link = { workspace = true }
 tempfile = { workspace = true }
 # The golden tests hash the built tree.
 sha2 = { workspace = true }

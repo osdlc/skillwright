@@ -40,6 +40,7 @@
 
 pub mod cascade;
 pub(crate) mod config;
+pub mod document;
 pub mod load;
 mod shared;
 pub mod vault;
@@ -59,6 +60,10 @@ use crate::layout::Position;
 use crate::refusal;
 use config::MarketplaceConfig;
 
+pub use document::{
+    ArgumentModel, ComponentModel, FileModel, MODEL_SCHEMA_VERSION, MarketplaceModel, PluginModel,
+    ResolvedModel, SegmentModel, SharedFileModel, load_marketplace_model, marketplace_model,
+};
 pub use load::{LoadRequest, load, resolve_body};
 
 /// A vault, loaded as the one marketplace a build renders.
@@ -308,7 +313,8 @@ impl ResolvedRef {
 }
 
 /// How a link is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LinkForm {
     /// `[label](href)`.
     Link,

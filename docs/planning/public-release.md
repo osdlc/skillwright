@@ -89,11 +89,16 @@ in either mode. Both modes need cases in the conformance corpus.
 Generate a static website for a marketplace from its vault: plugins, skills, commands and agents,
 with install instructions for each harness.
 
-- [ ] Owner: decide between a build target in the CLI and a separate tool. Recommendation: in the
-      CLI, as plain HTML with no Node, because it reads the same vault model. Split it out only if
-      theming grows.
-- [ ] Prototype it on the osdlc marketplace, and measure its binary-size cost.
-- [ ] Ship it, and publish the osdlc marketplace's site with it.
+Decided by the owner: the work is split in two. The CLI prints the marketplace model as JSON, and a
+separate TypeScript library builds the site from it. The library never parses a note, so it cannot
+disagree with skillwright, and the CLI carries no HTML or theme. This replaces the earlier
+recommendation, a generator inside the CLI that writes plain HTML with no Node.
+
+- [x] Print the model: `skillwright model`, described in the
+      [model JSON reference](../reference/model-json.md)
+      ([#208](https://github.com/osdlc/skillwright/issues/208)).
+- [ ] Build the site library ([#209](https://github.com/osdlc/skillwright/issues/209)).
+- [ ] Publish the osdlc marketplace's site with it.
 
 ## Website, tutorials and videos
 

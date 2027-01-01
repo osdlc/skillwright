@@ -97,6 +97,21 @@ impl Translator {
         crate::harness::shipped_skill_name(naming, &plugin.name, skill)
     }
 
+    /// What a user types on this harness to call `member`, a skill or a
+    /// command of `plugin`.
+    ///
+    /// # Errors
+    ///
+    /// What the runtime refuses about the name.
+    pub(crate) fn invocation(self, plugin: &Plugin, member: &str) -> Result<String, CoreError> {
+        crate::harness::rendered_skill_call(
+            self.profile().runtime,
+            naming(self.0, &plugin.bare_on),
+            &plugin.name,
+            member,
+        )
+    }
+
     /// A call, as this harness invokes the skill it names.
     ///
     /// # Errors

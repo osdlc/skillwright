@@ -324,7 +324,11 @@ pub(crate) fn plugin_version(config: &MarketplaceConfig, plugin: &str) -> String
 
 /// The description names the root's *own* members. A narrowed skill is
 /// absent from the root, so its manifest does not name it.
-fn plugin_description(config: &MarketplaceConfig, plugin: &str, members: &[&str]) -> String {
+pub(crate) fn plugin_description(
+    config: &MarketplaceConfig,
+    plugin: &str,
+    members: &[&str],
+) -> String {
     overrides_for(config, plugin)
         .and_then(|o| o.description.clone())
         .unwrap_or_else(|| format!("Skills: {}.", members.join(", ")))
@@ -348,7 +352,7 @@ fn entry_listing(config: &MarketplaceConfig, plugin: &str) -> EntryListing {
     }
 }
 
-fn plugin_keywords(config: &MarketplaceConfig, plugin: &str) -> Vec<String> {
+pub(crate) fn plugin_keywords(config: &MarketplaceConfig, plugin: &str) -> Vec<String> {
     overrides_for(config, plugin)
         .and_then(|o| o.identity.keywords.clone())
         .unwrap_or_default()
@@ -360,13 +364,13 @@ fn plugin_category(config: &MarketplaceConfig, plugin: &str) -> String {
         .unwrap_or_else(|| "Productivity".to_owned())
 }
 
-fn plugin_license(config: &MarketplaceConfig, plugin: &str) -> String {
+pub(crate) fn plugin_license(config: &MarketplaceConfig, plugin: &str) -> String {
     plugin_identity(config, plugin)
         .license
         .unwrap_or_else(|| "UNLICENSED".to_owned())
 }
 
-fn plugin_author(config: &MarketplaceConfig, plugin: &str) -> Option<serde_json::Value> {
+pub(crate) fn plugin_author(config: &MarketplaceConfig, plugin: &str) -> Option<serde_json::Value> {
     plugin_identity(config, plugin).author.map(normalize_author)
 }
 
@@ -380,6 +384,17 @@ fn normalize_author(author: serde_json::Value) -> serde_json::Value {
         serde_json::Value::String(name) => serde_json::json!({ "name": name }),
         other => other,
     }
+}
+
+/// The marketplace's owner as an object: what its note states, else its own
+/// name.
+pub(crate) fn marketplace_owner(config: &MarketplaceConfig, name: &str) -> serde_json::Value {
+    config
+        .identity
+        .owner
+        .clone()
+        .map(normalize_author)
+        .unwrap_or_else(|| serde_json::json!({ "name": name }))
 }
 
 /// A person as Cursor reads one: its docs and schema list `name` and `email`,
@@ -617,12 +632,7 @@ pub(crate) fn claude_marketplace_manifest(
         }
         let manifest = Manifest {
             name: name.to_owned(),
-            owner: config
-                .identity
-                .owner
-                .clone()
-                .map(normalize_author)
-                .unwrap_or_else(|| serde_json::json!({ "name": name })),
+            owner: marketplace_owner(config, name),
             description: config.description.clone(),
             version: config.identity.version.clone(),
             plugins: listed
@@ -689,13 +699,7 @@ pub(crate) fn cursor_marketplace_manifest(
     }
     let manifest = Manifest {
         name: name.to_owned(),
-        owner: config
-            .identity
-            .owner
-            .clone()
-            .map(normalize_author)
-            .map(without_url)
-            .unwrap_or_else(|| serde_json::json!({ "name": name })),
+        owner: without_url(marketplace_owner(config, name)),
         metadata: (config.description.is_some() || config.identity.version.is_some()).then(|| {
             Metadata {
                 description: config.description.clone(),

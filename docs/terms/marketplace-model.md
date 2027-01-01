@@ -6,7 +6,7 @@ The in-memory object graph a vault loads into: marketplace → plugins → skill
 
 ## In code
 
-`Marketplace`, `Plugin` and `Component` in `model/mod.rs`. The wasm export `loadMarketplace` returns a narrow view of it.
+`Marketplace`, `Plugin` and `Component` in `model/mod.rs`. The wasm export `loadMarketplace` returns a narrow view of it. `skillwright model` and the wasm export `loadModel` give a full one, a `MarketplaceModel`, described in the [model JSON reference](../reference/model-json.md).
 
 ## Not to be confused with
 

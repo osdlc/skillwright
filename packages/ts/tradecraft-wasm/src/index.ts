@@ -10,6 +10,7 @@ export {
   discoverComponents,
   knownTargets,
   loadMarketplace,
+  loadModel,
   parseRootFile,
 } from './core.ts'
 export type {
@@ -44,6 +45,15 @@ export type {
   VaultReport,
   VaultRequest,
   VersionBumpSuggestion,
+  ArgumentModel,
+  ComponentModel,
+  FileModel,
+  LinkForm,
+  MarketplaceModel,
+  PluginModel,
+  ResolvedModel,
+  SegmentModel,
+  SharedFileModel,
 } from './core.ts'
 
 export { toCorePath, toHostPath } from './host-path.ts'

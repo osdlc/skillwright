@@ -104,6 +104,12 @@ The build stops at `dist/`. Copy `dist/my-marketplace/` to the repository a
 harness installs from, or commit it there, and run `skillwright check` in CI
 so the committed output never drifts from the notes.
 
+## Show your skills elsewhere
+
+`skillwright model` prints the marketplace as JSON, with every link and call
+resolved, for a tool that lists or documents your skills. See the
+[model JSON reference](../reference/model-json.md).
+
 ## Next
 
 - [`skillwright.md` reference](../reference/skillwright-md.md)

@@ -18,6 +18,7 @@ cargo install skillwright
 | `build` | Build every marketplace into `dist/<m>/` |
 | `check` | Compare the vault with `dist/<m>/`; exit 1 on drift |
 | `bump [plugin]` | Raise a plugin's or a marketplace's `version` |
+| `model` | Print a marketplace, loaded and resolved, as JSON for other tools |
 
 See the [CLI README](packages/rust/skillwright/README.md) for options and exit codes.
 
@@ -35,6 +36,7 @@ See the [CLI README](packages/rust/skillwright/README.md) for options and exit c
 - [Getting started](docs/guide/getting-started.md)
 - [`skillwright.md` reference](docs/reference/skillwright-md.md)
 - [Field reference](docs/reference/fields.md), for each kind of note
+- [Model JSON reference](docs/reference/model-json.md), the document `skillwright model` prints
 - [Structure spec](docs/spec/structure-v2.md), versioned
 
 Releases are built from this repository. See

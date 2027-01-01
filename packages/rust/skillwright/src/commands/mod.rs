@@ -7,3 +7,4 @@
 pub mod bump;
 pub mod init;
 pub mod marketplace;
+pub mod model;
