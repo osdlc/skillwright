@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `skillwright model` prints one marketplace as a JSON document: each plugin's manifest fields, and each skill and command with its arguments, files, body and how each harness calls it. Every link and call in a body points at what it names. It writes nothing. [docs/reference/model-json.md](https://github.com/osdlc/skillwright/blob/main/docs/reference/model-json.md) describes the format.
+
 ## [0.14.0](https://github.com/osdlc/skillwright/compare/skillwright/v0.13.0...skillwright/v0.14.0) - 2026-12-30
 
 ### Added

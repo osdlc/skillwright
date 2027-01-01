@@ -4,6 +4,7 @@
 
 ### Added
 
+- `loadModel(vfs, request)` returns a marketplace as the document `skillwright model` prints, typed as `MarketplaceModel`: each plugin's manifest fields, and each skill and command with its body as segments and how each harness calls it. ([#208](https://github.com/osdlc/skillwright/issues/208))
 - `VaultRequest` has `plugin`: `buildVault` then builds or checks only that plugin's pack for each harness and its entry in each marketplace manifest.
 - `loadMarketplace`'s `Plugin` has `shared`: the paths of the files of the marketplace's `shared/` it uses. ([#156](https://github.com/osdlc/skillwright/issues/156))
 

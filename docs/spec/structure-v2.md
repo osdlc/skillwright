@@ -1,7 +1,7 @@
 # skillwright vault structure, version 2
 
 v2 has one goal: stable marketplace publishing, with transclusion and good
-bundling. Its commands are `init`, `build`, `check` and `bump`.
+bundling. Its commands are `init`, `build`, `check`, `bump` and `model`.
 
 This spec defines how skillwright reads a vault. A vault has one fixed layout.
 The spec covers the folders, the root file, the notes, links, the frontmatter
@@ -1148,7 +1148,7 @@ pack folder from the table above.
 
 ## 10. Commands
 
-v2 has four commands. Every other command is out of v2 (see "Later"). An
+v2 has five commands. Every other command is out of v2 (see "Later"). An
 unknown command, such as `publish`, is a usage error and exits 3. The error
 does not say the command was removed.
 
@@ -1193,12 +1193,12 @@ does not say the command was removed.
 
    | Flag | Taken by | Does |
    |---|---|---|
-   | `--vault <path>` | `build`, `check`, `bump` | Names the root (section 1 rule 2). |
-   | `--marketplace <m>` | `build`, `check`, `bump` | Picks one marketplace (rules 2 to 4). |
+   | `--vault <path>` | `build`, `check`, `bump`, `model` | Names the root (section 1 rule 2). |
+   | `--marketplace <m>` | `build`, `check`, `bump`, `model` | Picks one marketplace (rules 2 to 4 and 9). |
    | `--plugin <p>` | `build`, `check`, `bump --changed-since` | Picks one plugin (rules 2 to 4). |
-   | `--harness <name>` | `build`, `check`, `bump` | Picks a harness to build: `claude`, `codex`, `cursor` or `pi`. Repeat it for several (rule 7). Any other name is a usage error, exit 3. |
-   | `--json` | `build`, `check`, `bump` | Writes the report to stdout as one JSON document. |
-   | `--quiet` | `build`, `check`, `bump` | Drops progress and the tally from stderr. |
+   | `--harness <name>` | `build`, `check`, `bump`, `model` | Picks a harness to build: `claude`, `codex`, `cursor` or `pi`. Repeat it for several (rule 7). Any other name is a usage error, exit 3. |
+   | `--json` | `build`, `check`, `bump`, `model` | Writes the report to stdout as one JSON document. `model` always does. |
+   | `--quiet` | `build`, `check`, `bump`, `model` | Drops progress and the tally from stderr. |
    | `--dry-run` | `build`, `bump` | Reports what would be written, and writes nothing. |
    | `--yes` | `build`, `bump` | Writes without asking (rule 6). |
    | `--changed-since <ref\|dir>` | `bump` | Rule 4. |
@@ -1219,9 +1219,14 @@ does not say the command was removed.
    |---|---|
    | 0 | The run did what it was asked. A warning does not change this. |
    | 1 | `check` found drift, and nothing else. |
-   | 2 | Refused: any vault error, including a `--vault` that is not a root, a `--marketplace` or `--plugin` the vault does not hold, and a `--plugin` several marketplaces hold with no `--marketplace`. Also `init` over an existing file, a version `bump` refuses, a failed write and a declined prompt. |
+   | 2 | Refused: any vault error, including a `--vault` that is not a root, a `--marketplace` or `--plugin` the vault does not hold, and a `--plugin` several marketplaces hold with no `--marketplace`. Also `model` on several marketplaces with none named, `init` over an existing file, a version `bump` refuses, a failed write and a declined prompt. |
    | 3 | A usage error. |
    | 4 | No root at or above the working directory, and no `--vault`. |
+9. `model` prints one marketplace, loaded and resolved, to stdout as a JSON
+   document, and writes nothing. The
+   [model JSON reference](../reference/model-json.md) describes it. `model`
+   runs `build`'s rules on the vault and does not read `dist/`. In a vault of
+   several marketplaces, `--marketplace <m>` must name one.
 
 ## 11. A vault not in this layout
 

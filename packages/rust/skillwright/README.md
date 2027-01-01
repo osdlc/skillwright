@@ -85,6 +85,7 @@ would change and writes nothing. `skillwright --help` and
 | `build` | Build every marketplace into `dist/<m>/`, or one with `--marketplace`, or one plugin with `--plugin` |
 | `check` | Run every rule `build` runs, compare the result with `dist/<m>/`, and exit 1 on drift. Writes nothing. A missing `dist/<m>/` is drift. |
 | `bump [plugin]` | Raise a plugin's `version` in `<p>.md`, or with `--marketplace` and no plugin the marketplace's `version` in `<m>.md`. With `--changed-since`, every plugin that changed since a baseline. |
+| `model` | Print one marketplace, loaded and resolved, as a JSON document for other tools. Writes nothing. See [Read the model](#read-the-model). |
 
 Any other command is a usage error, exit 3.
 
@@ -97,17 +98,17 @@ error messages go to stderr. `--json` prints the report as one JSON document.
 
 ## Options
 
-`build`, `check` and `bump` take these after the command name, for example
+`build`, `check`, `bump` and `model` take these after the command name, for example
 `skillwright build --vault ~/skills --yes`. `init` takes only its two names.
 
 | Option | Taken by | Does |
 |---|---|---|
-| `--vault <path>` | all three | The vault root: the folder holding `skillwright.md` and `marketplaces/`. Without it, the first such folder at or above the working directory. |
-| `--marketplace <name>` | all three | Work on one marketplace. `build` and `check` without it cover every marketplace. |
+| `--vault <path>` | all four | The vault root: the folder holding `skillwright.md` and `marketplaces/`. Without it, the first such folder at or above the working directory. |
+| `--marketplace <name>` | all four | Work on one marketplace. `build` and `check` without it cover every marketplace. `model` needs it when the vault holds several. |
 | `--plugin <name>` | `build`, `check`, `bump --changed-since` | Work on one plugin: its packs and its entry in each marketplace manifest. See [Build one plugin](#build-one-plugin). |
-| `--harness <name>` | all three | Build only this harness: `claude`, `codex`, `cursor` or `pi`. Repeat it for several. It replaces `build.harnesses` for this run. |
-| `--json` | all three | Print the report on stdout as one JSON document |
-| `--quiet` | all three | Drop progress and the tally from stderr |
+| `--harness <name>` | all four | Build only this harness: `claude`, `codex`, `cursor` or `pi`. Repeat it for several. It replaces `build.harnesses` for this run. |
+| `--json` | all four | Print the report on stdout as one JSON document. `model` always does. |
+| `--quiet` | all four | Drop progress and the tally from stderr |
 | `--dry-run` | `build`, `bump` | Show what would be written; write nothing |
 | `--yes` | `build`, `bump` | Write without asking |
 | `--major`, `--minor`, `--patch` | `bump` | Which part of the version rises. `--patch` is the default. |
@@ -119,7 +120,7 @@ error messages go to stderr. `--json` prints the report as one JSON document.
 |---|---|
 | 0 | The run completed and every outcome was written or unchanged |
 | 1 | `check` found drift, and nothing else went wrong |
-| 2 | Refused. Any vault error: the layout, a refused key, a link, an embed, a plugin-root path, a name collision, a `--vault` that is not a root, a marketplace or plugin the vault does not hold, or a `--plugin` that several marketplaces hold with no `--marketplace`. Also `init` over an existing file, a version `bump` refuses, a failed write, and a declined prompt. Nothing was written, except by a `bump --changed-since` row written before another was refused |
+| 2 | Refused. Any vault error: the layout, a refused key, a link, an embed, a plugin-root path, a name collision, a `--vault` that is not a root, a marketplace or plugin the vault does not hold, or a `--plugin` that several marketplaces hold with no `--marketplace`. Also `model` on several marketplaces with none named, `init` over an existing file, a version `bump` refuses, a failed write, and a declined prompt. Nothing was written, except by a `bump --changed-since` row written before another was refused |
 | 3 | Usage error, including an unknown command, and `build` or `bump` off a terminal without `--yes` |
 | 4 | No vault: no folder at or above the working directory holds both `skillwright.md` and `marketplaces/`, and no `--vault` was given |
 
@@ -244,6 +245,23 @@ With `timestamp`, every bump sets the patch to the UTC time as
 patch when that is larger, so each release of a plugin gets a new,
 increasing version even twice in one second. The patch is a 64-bit number;
 a consumer that stores version parts as 32-bit integers cannot hold it.
+
+### Read the model
+
+`skillwright model` prints one marketplace as JSON: each plugin's version,
+description, license and repository, and each skill and command with its
+arguments, its files, its body with every link and call resolved, and how each
+harness calls it. Use it to present skills, in a documentation site for
+example, without parsing notes or built packs.
+
+```sh
+skillwright model | jq -r '.plugins[].skills[] | "\(.name): \(.description)"'
+```
+
+It runs every rule `build` runs on the vault and refuses what `build` refuses
+there, and it does not read `dist/`. The
+[model JSON reference](../../../docs/reference/model-json.md) describes the
+document and says when its `schema_version` rises.
 
 ### Hooks
 

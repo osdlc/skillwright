@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `model::marketplace_model` and `model::load_marketplace_model` give a marketplace as a `MarketplaceModel`, a serializable document with a `schema_version`. It holds each plugin's resolved manifest fields, each component's body and Markdown files as segments, and how each harness calls each skill and command. `model::LinkForm` serializes.
+
 ## [0.53.0](https://github.com/osdlc/skillwright/compare/tradecraft-core/v0.52.0...tradecraft-core/v0.53.0) - 2026-12-30
 
 ### Added

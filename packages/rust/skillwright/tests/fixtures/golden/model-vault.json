@@ -1,0 +1,417 @@
+{
+  "schema_version": 1,
+  "name": "acme",
+  "description": "Acme's plugins.",
+  "version": "2.0.0",
+  "owner": {
+    "name": "Acme"
+  },
+  "harnesses": [
+    "claude",
+    "codex",
+    "cursor",
+    "pi"
+  ],
+  "plugins": [
+    {
+      "name": "craft",
+      "display_name": null,
+      "version": "1.2.3",
+      "description": "Review and ship changes.",
+      "license": "MIT",
+      "repository": "https://example.com/acme/skills",
+      "homepage": "https://example.com/craft",
+      "author": {
+        "name": "Ada Lovelace"
+      },
+      "category": null,
+      "keywords": [
+        "review"
+      ],
+      "blocks": {
+        "cursor": {
+          "displayName": "Craft"
+        }
+      },
+      "source": "marketplaces/acme/plugins/craft/craft.md",
+      "harnesses": [
+        "claude",
+        "codex",
+        "cursor",
+        "pi"
+      ],
+      "skills": [
+        {
+          "kind": "skill",
+          "name": "lint",
+          "description": "Lints the change.",
+          "source": "marketplaces/acme/plugins/craft/skills/lint/lint.md",
+          "resolved": {
+            "path": "skills/lint/SKILL.md",
+            "invocations": {
+              "claude": "/craft:lint",
+              "codex": "$craft:lint",
+              "cursor": "/craft-lint",
+              "pi": "/skill:craft-lint"
+            },
+            "user_invocable": false,
+            "disable_model_invocation": false,
+            "argument_hint": null,
+            "arguments": [],
+            "allowed_tools": [],
+            "blocks": {},
+            "body": [
+              {
+                "type": "text",
+                "text": "\nLint it.\n"
+              }
+            ],
+            "files": []
+          }
+        },
+        {
+          "kind": "skill",
+          "name": "review",
+          "description": "Reviews a diff.",
+          "source": "marketplaces/acme/plugins/craft/skills/review/review.md",
+          "resolved": {
+            "path": "skills/review/SKILL.md",
+            "invocations": {
+              "claude": "/craft:review",
+              "codex": "$craft:review",
+              "cursor": "/craft-review",
+              "pi": "/skill:craft-review"
+            },
+            "user_invocable": true,
+            "disable_model_invocation": false,
+            "argument_hint": "<pr> [depth: quick|thorough=quick]",
+            "arguments": [
+              {
+                "name": "pr",
+                "description": "The pull request.",
+                "required": true,
+                "values": null,
+                "default": null
+              },
+              {
+                "name": "depth",
+                "description": null,
+                "required": false,
+                "values": [
+                  "quick",
+                  "thorough"
+                ],
+                "default": "quick"
+              }
+            ],
+            "allowed_tools": [
+              "Read",
+              "Grep"
+            ],
+            "blocks": {
+              "claude": {
+                "model": "opus"
+              }
+            },
+            "body": [
+              {
+                "type": "text",
+                "text": "\nRun `"
+              },
+              {
+                "type": "call",
+                "target": {
+                  "plugin": "craft",
+                  "name": "lint",
+                  "kind": "skill"
+                }
+              },
+              {
+                "type": "text",
+                "text": "`, then `"
+              },
+              {
+                "type": "call",
+                "target": {
+                  "plugin": "extra",
+                  "name": "notes",
+                  "kind": "skill"
+                }
+              },
+              {
+                "type": "text",
+                "text": "`. Follow "
+              },
+              {
+                "type": "link",
+                "path": "references/tone.md",
+                "source": "marketplaces/acme/plugins/craft/references/tone.md",
+                "label": "our tone",
+                "suffix": "#Tone",
+                "form": "link"
+              },
+              {
+                "type": "text",
+                "text": " and\n[the steps]("
+              },
+              {
+                "type": "link",
+                "path": "skills/review/references/steps.md",
+                "source": "marketplaces/acme/plugins/craft/skills/review/references/steps.md",
+                "label": "",
+                "suffix": "#first",
+                "form": "href"
+              },
+              {
+                "type": "text",
+                "text": "). See "
+              },
+              {
+                "type": "link",
+                "path": "references/signing.md",
+                "source": "marketplaces/acme/shared/references/signing.md",
+                "label": "signing",
+                "suffix": "",
+                "form": "link"
+              },
+              {
+                "type": "text",
+                "text": ".\n\n"
+              },
+              {
+                "type": "link",
+                "path": "skills/review/assets/diagram.png",
+                "source": "marketplaces/acme/plugins/craft/skills/review/assets/diagram.png",
+                "label": "diagram.png",
+                "suffix": "",
+                "form": "image"
+              },
+              {
+                "type": "text",
+                "text": "\n\n"
+              },
+              {
+                "type": "literal",
+                "text": "```bash\necho \"[[not a link]]\"\n```"
+              },
+              {
+                "type": "text",
+                "text": "\n\nA `<name>` outside a link stays as it is.\n"
+              }
+            ],
+            "files": [
+              {
+                "path": "skills/review/assets/diagram.png",
+                "executable": false,
+                "body": null
+              },
+              {
+                "path": "skills/review/assets/sample.sh",
+                "executable": false,
+                "body": null
+              },
+              {
+                "path": "skills/review/references/steps.md",
+                "executable": false,
+                "body": [
+                  {
+                    "type": "text",
+                    "text": "---\ntitle: Steps\n---\n\n## First\n\nGo back to "
+                  },
+                  {
+                    "type": "link",
+                    "path": "skills/review/SKILL.md",
+                    "source": "marketplaces/acme/plugins/craft/skills/review/review.md",
+                    "label": "review",
+                    "suffix": "",
+                    "form": "link"
+                  },
+                  {
+                    "type": "text",
+                    "text": ".\n"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "commands": [
+        {
+          "kind": "command",
+          "name": "ship",
+          "description": "Cuts a release.",
+          "source": "marketplaces/acme/plugins/craft/commands/ship/ship.md",
+          "resolved": {
+            "path": "commands/ship.md",
+            "invocations": {
+              "claude": "/craft:ship"
+            },
+            "user_invocable": true,
+            "disable_model_invocation": false,
+            "argument_hint": null,
+            "arguments": [],
+            "allowed_tools": [],
+            "blocks": {},
+            "body": [
+              {
+                "type": "text",
+                "text": "\nRun `"
+              },
+              {
+                "type": "call",
+                "target": {
+                  "plugin": "craft",
+                  "name": "review",
+                  "kind": "skill"
+                }
+              },
+              {
+                "type": "text",
+                "text": "`, then tag.\n"
+              }
+            ],
+            "files": []
+          }
+        }
+      ],
+      "files": [
+        {
+          "path": "references/tone.md",
+          "executable": false,
+          "body": [
+            {
+              "type": "text",
+              "text": "# Tone\n\nBe kind. Run `"
+            },
+            {
+              "type": "call",
+              "target": {
+                "plugin": "craft",
+                "name": "review",
+                "kind": "skill"
+              }
+            },
+            {
+              "type": "text",
+              "text": "` first.\n"
+            }
+          ]
+        },
+        {
+          "path": "assets/note.txt",
+          "executable": false,
+          "body": null
+        }
+      ],
+      "shared": [
+        {
+          "source": "marketplaces/acme/shared/references/signing.md",
+          "harnesses": [
+            "claude",
+            "codex",
+            "cursor",
+            "pi"
+          ],
+          "path": "references/signing.md",
+          "executable": false,
+          "body": [
+            {
+              "type": "text",
+              "text": "Sign with `"
+            },
+            {
+              "type": "plugin_root",
+              "path": "scripts/sign.sh"
+            },
+            {
+              "type": "text",
+              "text": "`.\n"
+            }
+          ]
+        },
+        {
+          "source": "marketplaces/acme/shared/scripts/sign.sh",
+          "harnesses": [
+            "claude",
+            "codex",
+            "cursor",
+            "pi"
+          ],
+          "path": "scripts/sign.sh",
+          "executable": true,
+          "body": null
+        }
+      ]
+    },
+    {
+      "name": "extra",
+      "display_name": null,
+      "version": "0.1.0",
+      "description": "Skills: notes.",
+      "license": "MIT",
+      "repository": "https://example.com/acme/skills",
+      "homepage": null,
+      "author": null,
+      "category": null,
+      "keywords": [],
+      "blocks": {},
+      "source": "marketplaces/acme/plugins/extra/extra.md",
+      "harnesses": [
+        "claude",
+        "codex",
+        "cursor",
+        "pi"
+      ],
+      "skills": [
+        {
+          "kind": "skill",
+          "name": "notes",
+          "description": "Takes notes.",
+          "source": "marketplaces/acme/plugins/extra/skills/notes/notes.md",
+          "resolved": {
+            "path": "skills/notes/SKILL.md",
+            "invocations": {
+              "claude": "/extra:notes",
+              "codex": "$extra:notes",
+              "cursor": "/extra-notes",
+              "pi": "/skill:extra-notes"
+            },
+            "user_invocable": true,
+            "disable_model_invocation": false,
+            "argument_hint": null,
+            "arguments": [],
+            "allowed_tools": [],
+            "blocks": {},
+            "body": [
+              {
+                "type": "text",
+                "text": "\nWrite it down.\n"
+              }
+            ],
+            "files": []
+          }
+        }
+      ],
+      "commands": [],
+      "files": [],
+      "shared": []
+    }
+  ],
+  "uncarried": [
+    {
+      "kind": "agent",
+      "name": "scout",
+      "description": "Finds files.",
+      "source": "marketplaces/acme/plugins/craft/agents/scout/scout.md",
+      "resolved": null
+    }
+  ],
+  "warnings": [
+    {
+      "path": "marketplaces/acme/plugins/extra/extra.md",
+      "reason": "missing-version",
+      "detail": "plugin `extra` states no version; published as `0.1.0`. Set `version` on its note so a harness can tell an update from what it has"
+    }
+  ]
+}

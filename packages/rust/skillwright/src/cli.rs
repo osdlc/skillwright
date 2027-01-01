@@ -1,9 +1,9 @@
 //! `skillwright <verb> [options]`: argv parsing and dispatch only.
 //!
 //! The verbs: `init` ([`crate::commands::init`]), `build` and `check`
-//! ([`crate::commands::marketplace`], one path in two modes) and `bump`
-//! ([`crate::commands::bump`]). Any other verb is clap's unknown-command
-//! error, a usage error.
+//! ([`crate::commands::marketplace`], one path in two modes), `bump`
+//! ([`crate::commands::bump`]) and `model` ([`crate::commands::model`]). Any
+//! other verb is clap's unknown-command error, a usage error.
 //!
 //! The global flags are declared on each subcommand rather than once on the
 //! root, so they parse after the verb, among its own flags.
@@ -19,6 +19,7 @@ use tradecraft_core::Harness;
 use crate::commands::bump::{BumpFlags, BumpLevel, run_bump};
 use crate::commands::init::{InitFlags, run_init};
 use crate::commands::marketplace::{ExportVerb, run_export};
+use crate::commands::model::run_model;
 use crate::ctx::CommandContext;
 use crate::exit::{EXIT_OK, EXIT_USAGE};
 use crate::resolve::RunFlags;
@@ -28,7 +29,7 @@ const DESCRIPTION: &str = "Build a vault of markdown skill notes into plugin mar
                            coding-agent harnesses. A thin CLI over the one Rust core.";
 
 /// The verbs the usage line for a bare `skillwright` prints, in order.
-const VERBS: [&str; 4] = ["init", "build", "check", "bump"];
+const VERBS: [&str; 5] = ["init", "build", "check", "bump", "model"];
 
 /// The globals that mean something to a verb writing nothing.
 ///
@@ -174,6 +175,8 @@ enum Verb {
     Check(CheckArgs),
     /// Raise a plugin's or a marketplace's `version`: `--major`, `--minor`, or `--patch` (default).
     Bump(BumpArgs),
+    /// Print one marketplace, loaded and resolved, as a JSON document for other tools. Writes nothing.
+    Model(ModelArgs),
 }
 
 /// The inputs `build` and `check` share: one render, compared once, two
@@ -197,7 +200,7 @@ struct ScopeArgs {
     plugin: Option<String>,
 }
 
-/// `--harness`, which `build`, `check` and `bump` share.
+/// `--harness`, which every verb but `init` takes.
 #[derive(Args, Debug)]
 struct HarnessArg {
     /// A harness to build: claude, codex, cursor or pi. Repeat it for several. It replaces the root file's `build.harnesses` for this run.
@@ -220,6 +223,19 @@ struct BuildArgs {
 struct CheckArgs {
     #[command(flatten)]
     export: ExportArgs,
+    #[command(flatten)]
+    globals: ReadOnlyGlobals,
+}
+
+/// `model`'s surface. It has no `--plugin`, because a document covers a whole
+/// marketplace.
+#[derive(Args, Debug)]
+struct ModelArgs {
+    /// The marketplace under `marketplaces/` to print. Required when the vault holds several.
+    #[arg(long, value_name = "name")]
+    marketplace: Option<String>,
+    #[command(flatten)]
+    harness: HarnessArg,
     #[command(flatten)]
     globals: ReadOnlyGlobals,
 }
@@ -346,6 +362,13 @@ pub fn run_with(argv: &[String], ctx: &mut CommandContext<'_>) -> i32 {
             run_export(ExportVerb::Check, &flags, ctx)
         }
         Verb::Bump(args) => run_bump(&args.flags(), ctx),
+        Verb::Model(args) => {
+            let scope = ScopeArgs {
+                marketplace: args.marketplace.clone(),
+                plugin: None,
+            };
+            run_model(&args.globals.run(&scope, &args.harness), ctx)
+        }
     }
 }
 

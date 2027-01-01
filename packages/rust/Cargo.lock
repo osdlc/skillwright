@@ -936,6 +936,7 @@ version = "0.14.0"
 dependencies = [
  "chrono",
  "clap",
+ "markdown-link",
  "serde",
  "serde_json",
  "sha2",

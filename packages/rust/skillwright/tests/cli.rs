@@ -90,7 +90,7 @@ fn no_argv_is_the_usage_line_and_exit_3() {
     assert_eq!(run.stdout, "");
     assert_eq!(
         run.stderr,
-        "usage: skillwright <init|build|check|bump> [options]\n"
+        "usage: skillwright <init|build|check|bump|model> [options]\n"
     );
 }
 
@@ -122,7 +122,12 @@ fn the_root_help_names_every_verb_this_binary_declares() {
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .collect();
-    assert_eq!(verbs, ["init", "build", "check", "bump"], "{}", run.stdout);
+    assert_eq!(
+        verbs,
+        ["init", "build", "check", "bump", "model"],
+        "{}",
+        run.stdout
+    );
 }
 
 // --- the four commands -------------------------------------------------------
@@ -415,7 +420,12 @@ fn no_root_at_or_above_the_working_directory_is_exit_4_and_names_a_root_file_pas
         &skill,
         &[("skillwright.md", "---\ndescription: A skill.\n---\n")],
     );
-    for argv in [&["check"][..], &["build", "--yes"], &["bump", "tools"]] {
+    for argv in [
+        &["check"][..],
+        &["build", "--yes"],
+        &["bump", "tools"],
+        &["model"],
+    ] {
         let ran = run(argv, &skill);
         assert_eq!(ran.code, 4, "{argv:?}: {}", ran.stderr);
         assert!(ran.stderr.contains("refused: layout"), "{}", ran.stderr);

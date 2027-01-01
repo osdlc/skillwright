@@ -687,6 +687,282 @@ export interface Asset {
   executable: boolean;
 }
 
+/** One marketplace of a vault, loaded and resolved. */
+export interface MarketplaceModel {
+  /**
+   * The version of this format. It rises when a change can break a reader,
+   * and not when a field is added.
+   */
+  schema_version: number;
+
+  /** The name the marketplace publishes under. */
+  name: string;
+
+  /** Its note's `description`. */
+  description: string | null;
+
+  /** Its note's `version`. */
+  version: string | null;
+
+  /**
+   * Who publishes it: an object with a `name`, and an `email` and a `url`
+   * when stated. Its `name` is the marketplace's when the note names no
+   * owner.
+   */
+  owner: unknown;
+
+  /** The harnesses this document was made for, in report order. */
+  harnesses: Harness[];
+
+  /** Every plugin, in name order. */
+  plugins: PluginModel[];
+
+  /**
+   * Components no pack has a place for, such as agents, in path order.
+   * They are never resolved.
+   */
+  uncarried: ComponentModel[];
+
+  /** What the load noticed, in path order. */
+  warnings: DiscoveryWarning[];
+}
+
+/**
+ * One plugin. Its manifest fields are the ones a build writes, with the
+ * marketplace's and the root file's where the plugin inherits them.
+ */
+export interface PluginModel {
+  /** The plugin's name. */
+  name: string;
+
+  /** Its `display_name`. */
+  display_name: string | null;
+
+  /** Its `version`, `0.1.0` when its note states none. */
+  version: string;
+
+  /** Its `description`, a list of its skills when its note states none. */
+  description: string;
+
+  /** Its license, `UNLICENSED` when nothing states one. */
+  license: string;
+
+  /** The source repository's URL. */
+  repository: string | null;
+
+  /** The documentation's URL. */
+  homepage: string | null;
+
+  /**
+   * Its author: an object with a `name`, and an `email` and a `url` when
+   * stated.
+   */
+  author: unknown;
+
+  /** Its `category`. */
+  category: string | null;
+
+  /** Its `keywords`. */
+  keywords: string[];
+
+  /**
+   * Its harness blocks, by harness, with what it inherits. A key here
+   * replaces the field of that name in that harness's manifest.
+   */
+  blocks: Record<string, Record<string, unknown>>;
+
+  /** Its note, vault-relative. */
+  source: string;
+
+  /** The harnesses, of the document's, whose build carries it. */
+  harnesses: Harness[];
+
+  /** Its skills, in name order. */
+  skills: ComponentModel[];
+
+  /** Its commands, in name order. */
+  commands: ComponentModel[];
+
+  /**
+   * The files at its pack's root that belong to no one component: its
+   * compiled `references/`, then what is copied as is.
+   */
+  files: FileModel[];
+
+  /** The files of the marketplace's `shared/` it uses, in path order. */
+  shared: SharedFileModel[];
+}
+
+/** A skill, a command or an agent. */
+export interface ComponentModel {
+  /** What it is. */
+  kind: EntityKind;
+
+  /** Its source name, never prefixed. */
+  name: string;
+
+  /** Its `description`. */
+  description: string;
+
+  /** Its note, vault-relative. */
+  source: string;
+
+  /**
+   * What the load resolved. `null` when it did not: no harness of the
+   * document's carries this kind of component.
+   */
+  resolved: ResolvedModel | null;
+}
+
+/** What a load resolves of a component. */
+export interface ResolvedModel {
+  /**
+   * Where its text lands in the pack: `skills/<name>/SKILL.md` or
+   * `commands/<name>.md`.
+   */
+  path: string;
+
+  /**
+   * How each harness writes a call to it, such as `/craft:pr-review`.
+   * Only the harnesses of the document's that carry it are keys.
+   */
+  invocations: Record<string, string>;
+
+  /** Whether a user can call it. */
+  user_invocable: boolean;
+
+  /** Whether the model is barred from calling it on its own. */
+  disable_model_invocation: boolean;
+
+  /** The hint shown for its arguments, written or derived. */
+  argument_hint: string | null;
+
+  /** The arguments it takes, in order. */
+  arguments: ArgumentModel[];
+
+  /** The tools it may use without asking. */
+  allowed_tools: string[];
+
+  /** Its harness blocks, by harness, with what it inherits. */
+  blocks: Record<string, Record<string, unknown>>;
+
+  /** Its body, without frontmatter. */
+  body: SegmentModel[];
+
+  /** The files in its folder, in path order. */
+  files: FileModel[];
+}
+
+/** One argument of a skill or a command. */
+export interface ArgumentModel {
+  /** Its name. */
+  name: string;
+
+  /** What it is for. */
+  description: string | null;
+
+  /** Whether the caller must give it. */
+  required: boolean;
+
+  /** The values it accepts. `null` means any. */
+  values: string[] | null;
+
+  /** The value used when the caller gives none. */
+  default: string | null;
+}
+
+/** One piece of a body. The pieces in order are the whole text. */
+export type SegmentModel =
+  /** Markdown. */
+  | {
+      type: "text";
+      /** The text. */
+      text: string;
+    }
+  /** A link to a file in the same plugin. */
+  | {
+      type: "link";
+      /** The linked component's or file's `path`. */
+      path: string;
+      /** The linked file, vault-relative. */
+      source: string;
+      /** The link text, as escaped Markdown. Empty for an `href`. */
+      label: string;
+      /**
+       * What follows the path in the link, such as `#a-heading`. Empty for
+       * none.
+       */
+      suffix: string;
+      /** How the link is written. */
+      form: LinkForm;
+    }
+  /**
+   * A call to a skill or a command. The text around it holds the backticks
+   * it is written in.
+   */
+  | {
+      type: "call";
+      /**
+       * What it calls. That component's `invocations` say how each harness
+       * writes it.
+       */
+      target: SkillId;
+    }
+  /** An embedded file as a fenced block. Nothing in it is a link or a call. */
+  | {
+      type: "literal";
+      /** The block, fences included. */
+      text: string;
+    }
+  /**
+   * The location of a file in the installed plugin, which each harness
+   * writes its own way.
+   */
+  | {
+      type: "plugin_root";
+      /** The `path` of the file it names. */
+      path: string;
+    };
+
+/** How a link is written. */
+export type LinkForm = "link" | "image" | "href";
+
+/** A file a pack ships. */
+export interface FileModel {
+  /** Where it lands in the pack. */
+  path: string;
+
+  /** Whether it is executable. */
+  executable: boolean;
+
+  /**
+   * Its text, frontmatter included, when it is Markdown a build compiles.
+   * `null` for a file copied as is.
+   */
+  body: SegmentModel[] | null;
+}
+
+/** A file of the marketplace's `shared/` that a plugin uses. */
+export interface SharedFileModel {
+  /** The file, vault-relative. */
+  source: string;
+
+  /** The harnesses, of the document's, whose pack ships it. */
+  harnesses: Harness[];
+
+  /** Where it lands in the pack. */
+  path: string;
+
+  /** Whether it is executable. */
+  executable: boolean;
+
+  /**
+   * Its text, frontmatter included, when it is Markdown a build compiles.
+   * `null` for a file copied as is.
+   */
+  body: SegmentModel[] | null;
+}
+
 /**
  * The request each export deserializes, by the name JavaScript calls it.
  */
@@ -694,6 +970,7 @@ export interface WasmRequests {
   discoverComponents: DiscoverRequest;
   buildVault: VaultRequest;
   loadMarketplace: LoadRequest;
+  loadModel: LoadRequest;
 }
 
 /**
@@ -705,6 +982,7 @@ export interface WasmResponses {
   discoverComponents: DiscoveryReport;
   buildVault: VaultReport;
   loadMarketplace: Marketplace;
+  loadModel: MarketplaceModel;
 }
 
 /**

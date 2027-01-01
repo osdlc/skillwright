@@ -18,6 +18,7 @@
  * | `discoverComponents` | the vault scan | `build`, `check`, and whatever needs a roster |
  * | `buildVault` | every marketplace, planned then written all or none | `build`, and `check` through `mode` |
  * | `loadMarketplace` | the marketplace, loaded and resolved, in the binding's own narrow shape | a host that wants structure rather than files |
+ * | `loadModel` | the marketplace, loaded and resolved, as the document `skillwright model` prints | a tool that presents plugins and skills, bodies included |
  * | `knownTargets` | the harness names | every verb that takes a harness name |
  * | `parseRootFile` | the `skillwright.md` reader | a host reading the root file |
  *
@@ -34,6 +35,7 @@ import {
   buildVault as buildVaultWasm,
   discoverComponents as discoverComponentsWasm,
   loadMarketplace as loadMarketplaceWasm,
+  loadModel as loadModelWasm,
   knownTargets as knownTargetsWasm,
   parseRootFile as parseRootFileWasm,
 } from '#wasm'
@@ -45,6 +47,7 @@ import type {
   DiscoveryReport,
   LoadRequest as GeneratedLoadRequest,
   Marketplace,
+  MarketplaceModel,
   RootFile,
   Harness,
   VaultReport,
@@ -93,6 +96,15 @@ export type {
   UnitStatus,
   VaultReport,
   VersionBumpSuggestion,
+  ArgumentModel,
+  ComponentModel,
+  FileModel,
+  LinkForm,
+  MarketplaceModel,
+  PluginModel,
+  ResolvedModel,
+  SegmentModel,
+  SharedFileModel,
   WasmExportsWithoutJson,
   WasmRequests,
   WasmResponses,
@@ -224,6 +236,22 @@ export function buildVault(vfs: Vfs, request: VaultRequest): VaultReport {
  */
 export function loadMarketplace(vfs: Vfs, request: LoadRequest): Marketplace {
   return callCore<Marketplace>(() => loadMarketplaceWasm(vfs, JSON.stringify(request)))
+}
+
+/**
+ * Load one marketplace of the vault as the document `skillwright model`
+ * prints, and write nothing: each plugin's manifest fields, each skill and
+ * command with its body as segments, and how each harness calls it.
+ * `marketplace` names it, and is required when the vault holds more than one.
+ *
+ * `schema_version` rises when a change can break a reader. The format is
+ * described in docs/reference/model-json.md of osdlc/skillwright.
+ *
+ * Throws {@link CoreError} for everything a build refuses in the vault, and
+ * for no `marketplace` on a vault of several.
+ */
+export function loadModel(vfs: Vfs, request: LoadRequest): MarketplaceModel {
+  return callCore<MarketplaceModel>(() => loadModelWasm(vfs, JSON.stringify(request)))
 }
 
 // --- the root file -----------------------------------------------------------
